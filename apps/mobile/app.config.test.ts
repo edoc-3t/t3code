@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from "vite-plus/test";
+import mobilePackage from "./package.json";
 
 // Keep config parsing independent of local env files and build credentials.
 vi.mock("../../scripts/lib/public-config.ts", () => ({
@@ -44,12 +45,17 @@ it("ignores hosted account, relay, telemetry and OTA defaults", async () => {
   const config = await loadConfig("production");
   expect(config.updates?.enabled).toBe(false);
   expect(config.updates?.url).toBeUndefined();
-  expect(config.extra?.eas?.projectId).toBeUndefined();
+  expect(config.extra?.eas).toBeUndefined();
+  // Observe checks for an EAS project ID when the module loads, before JS can opt out.
+  const plugins = config.plugins?.map((entry) => (Array.isArray(entry) ? entry[0] : entry));
+  for (const name of ["expo-observe", "expo-app-metrics"]) {
+    expect(mobilePackage.dependencies).not.toHaveProperty(name);
+    expect(plugins).not.toContain(name);
+  }
   expect(config.owner).toBeUndefined();
   expect(config.android?.googleServicesFile).toBeUndefined();
   expect(config.version).not.toBe("9.9.9");
   expect(config.extra).toMatchObject({
-    eas: { observe: { endpointUrl: "https://observe.invalid" } },
     relay: { url: null },
     clerk: { publishableKey: null, jwtTemplate: null },
     observability: { tracesUrl: null, tracesDataset: null, tracesToken: null },

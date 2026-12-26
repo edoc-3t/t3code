@@ -31,9 +31,6 @@ const runtimeVersionPolicy =
 const personalTeamBundleIdentifier = repoEnv.T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID?.trim();
 const IOS_BUNDLE_IDENTIFIER_PATTERN = /^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/;
 
-// Native Observe can start before JS disables it. Never inherit the managed relay endpoint.
-const observeEndpointUrl = "https://observe.invalid";
-
 const fromRepoRoot = (relativePath: string) => `../../${relativePath}`;
 const androidAdaptiveForeground = "./assets/android-icon-foreground.png";
 
@@ -522,9 +519,6 @@ const config: ExpoConfig = {
     relay: { url: null },
     clerk: { publishableKey: null, jwtTemplate: null },
     observability: { tracesUrl: null, tracesDataset: null, tracesToken: null },
-    eas: {
-      observe: { endpointUrl: observeEndpointUrl },
-    },
   },
   experiments: {
     // Metro only runs babel-plugin-react-compiler when this is set; see src/reactCompilerCoverage.test.ts.
