@@ -1031,6 +1031,23 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     );
   });
 
+  it.effect("keeps the Windows installer separate from upstream", () =>
+    Effect.gen(function* () {
+      const config = yield* createBuildConfig(
+        "win",
+        "nsis",
+        "1.2.3",
+        false,
+        false,
+        undefined,
+        undefined,
+      );
+      assert.equal(config.appId, "io.github.edoc3t.desktop");
+      assert.equal(config.productName, "EDoc 3T");
+      assert.equal(config.artifactName, "EDoc-3T-${version}-win-${arch}.${ext}");
+    }),
+  );
+
   it.effect("signs Windows builds with signtool on Windows and the jsign hook elsewhere", () =>
     Effect.gen(function* () {
       const signedWinConfig = (hostPlatform: string) =>

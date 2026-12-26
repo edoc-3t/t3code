@@ -11,6 +11,18 @@ Object.assign(process.env, repoEnv);
 process.env.EXPO_NO_TYPESCRIPT_SETUP = "1";
 
 const APP_VARIANT = resolveAppVariant(repoEnv.APP_VARIANT);
+const appVersion = repoEnv.EDOC_VERSION?.trim() || "0.1.18";
+const versionCodeText = repoEnv.EDOC_ANDROID_VERSION_CODE?.trim() || "1";
+if (
+  !/^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[\da-zA-Z-]+(?:\.[\da-zA-Z-]+)*)?(?:\+[\da-zA-Z-]+(?:\.[\da-zA-Z-]+)*)?$/.test(
+    appVersion,
+  )
+) {
+  throw new Error("EDOC_VERSION must be a semantic version without a leading v.");
+}
+if (!/^[1-9]\d*$/.test(versionCodeText) || Number(versionCodeText) > 2_100_000_000) {
+  throw new Error("EDOC_ANDROID_VERSION_CODE must be an integer between 1 and 2100000000.");
+}
 const isIosPersonalTeamBuild = repoEnv.T3CODE_IOS_PERSONAL_TEAM === "1";
 const runtimeVersionPolicy =
   process.env.MOBILE_VERSION_POLICY ??
@@ -70,24 +82,24 @@ const RELEASE_ASSETS = {
 
 const VARIANT_CONFIG = {
   development: {
-    appName: "T3 Code Dev",
-    scheme: "t3code-dev",
-    iosBundleIdentifier: "com.t3tools.t3code.dev",
-    androidPackage: "com.t3tools.t3code.dev",
+    appName: "EDoc 3T Dev",
+    scheme: "edoc3t-dev",
+    iosBundleIdentifier: "io.github.edoc3t.mobile.dev",
+    androidPackage: "io.github.edoc3t.mobile.dev",
     assets: DEVELOPMENT_ASSETS,
   },
   preview: {
-    appName: "T3 Code Preview",
-    scheme: "t3code-preview",
-    iosBundleIdentifier: "com.t3tools.t3code.preview",
-    androidPackage: "com.t3tools.t3code.preview",
+    appName: "EDoc 3T Preview",
+    scheme: "edoc3t-preview",
+    iosBundleIdentifier: "io.github.edoc3t.mobile.preview",
+    androidPackage: "io.github.edoc3t.mobile.preview",
     assets: PREVIEW_ASSETS,
   },
   production: {
-    appName: "T3 Code",
-    scheme: "t3code",
-    iosBundleIdentifier: "com.t3tools.t3code",
-    androidPackage: "com.t3tools.t3code",
+    appName: "EDoc 3T",
+    scheme: "edoc3t",
+    iosBundleIdentifier: "io.github.edoc3t.mobile",
+    androidPackage: "io.github.edoc3t.mobile",
     assets: RELEASE_ASSETS,
   },
 } as const;
@@ -114,6 +126,7 @@ function hostedAppOrigin(value: string | undefined): URL | undefined {
   if (
     !url ||
     url.protocol !== "https:" ||
+    /(?:^|\.)t3\.codes\.?$/i.test(url.hostname) ||
     url.username ||
     url.password ||
     url.pathname !== "/" ||
@@ -156,7 +169,7 @@ const widgetsPlugin: NonNullable<ExpoConfig["plugins"]>[number] = [
       {
         name: "SubscriptionUsage",
         displayName: "Subscription usage",
-        description: "Subscription quotas from your connected T3 Code environments.",
+        description: "Subscription quotas from your connected EDoc 3T environments.",
         ios: {
           configuration: {
             title: "Subscription usage",
@@ -208,7 +221,7 @@ const widgetsPlugin: NonNullable<ExpoConfig["plugins"]>[number] = [
       {
         name: "AgentActivity",
         displayName: "Agent Activity",
-        description: "Shows the current state of active T3 Code agents.",
+        description: "Shows the current state of active EDoc 3T agents.",
         android: null,
         ios: {
           supportedFamilies: ["systemSmall", "systemMedium", "accessoryRectangular"],
@@ -248,14 +261,14 @@ const sharingPlugin: NonNullable<ExpoConfig["plugins"]>[number] = [
 // Match iOS PostScript names on Android so RN and the native composer share fonts before runtime loading.
 
 const microphonePermission =
-  "Allow T3 Code to use your microphone for voice input and video recording.";
+  "Allow EDoc 3T to use your microphone for voice input and video recording.";
 
 const config: ExpoConfig = {
   name: variant.appName,
-  slug: "t3-code",
+  slug: "edoc3t",
   platforms: ["ios", "android"],
   scheme: variant.scheme,
-  version: repoEnv.T3CODE_MOBILE_VERSION ?? "2.6.3",
+  version: appVersion,
   runtimeVersion: {
     // Skip costly fingerprinting on dev launches; preview and production OTAs require matching native projects.
     policy: runtimeVersionPolicy,
@@ -270,8 +283,6 @@ const config: ExpoConfig = {
     supportsTablet: true,
     requireFullScreen: process.env.T3_SHOWCASE_CAPTURE_BUILD === "1",
     bundleIdentifier: iosBundleIdentifier,
-    // Avoid Personal Team fallback: it cannot sign App Groups, Apple sign-in or push entitlements.
-    appleTeamId: "ARK85ZXQ4Z",
     associatedDomains: hostedApp ? ["applinks:" + hostedApp.hostname] : [],
     entitlements: {
       "keychain-access-groups": [`$(AppIdentifierPrefix)${iosBundleIdentifier}`],
@@ -286,11 +297,11 @@ const config: ExpoConfig = {
         NSAllowsArbitraryLoads: true,
       },
       NSLocalNetworkUsageDescription:
-        "Allow T3 Code to connect to T3 Code servers on your local network or tailnet.",
+        "Allow EDoc 3T to connect to EDoc 3T servers on your local network or tailnet.",
       // Built with the iOS 27 SDK, only view controllers can hide or style the status bar.
       UIViewControllerBasedStatusBarAppearance: true,
       NSPhotoLibraryAddUsageDescription:
-        "Allow T3 Code to save images and videos to your photo library.",
+        "Allow EDoc 3T to save images and videos to your photo library.",
       // System picture in picture needs background audio to start and survive outside the app.
       UIBackgroundModes: ["audio"],
       ITSAppUsesNonExemptEncryption: false,
@@ -310,9 +321,7 @@ const config: ExpoConfig = {
   android: {
     icon: variant.assets.appIcon,
     package: variant.androidPackage,
-    ...(repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE
-      ? { googleServicesFile: repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE }
-      : {}),
+    versionCode: Number(versionCodeText),
     adaptiveIcon: {
       backgroundColor: variant.assets.androidAdaptiveBackgroundColor,
       ...(variant.assets.androidAdaptiveBackgroundImage
@@ -404,8 +413,6 @@ const config: ExpoConfig = {
         mode: APP_VARIANT === "development" ? "development" : "production",
       },
     ],
-    // Gate Clerk here: withoutIosPersonalTeamCapabilities runs too early to strip its entitlement.
-    ["@clerk/expo", { theme: "./clerk-theme.json", appleSignIn: !isIosPersonalTeamBuild }],
     "expo-web-browser",
     [
       "expo-quick-actions",
@@ -434,7 +441,7 @@ const config: ExpoConfig = {
       "expo-camera",
       {
         cameraPermission:
-          "Allow T3 Code to use your camera to scan pairing QR codes and capture photos and videos to attach.",
+          "Allow EDoc 3T to use your camera to scan pairing QR codes and capture photos and videos to attach.",
         microphonePermission,
         barcodeScannerEnabled: true,
         recordAudioAndroid: true,
@@ -515,11 +522,9 @@ const config: ExpoConfig = {
     clerk: { publishableKey: null, jwtTemplate: null },
     observability: { tracesUrl: null, tracesDataset: null, tracesToken: null },
     eas: {
-      projectId: "d763fcb8-d37c-41ea-a773-b54a0ab4a454",
       observe: { endpointUrl: observeEndpointUrl },
     },
   },
-  owner: "pingdotgg",
   experiments: {
     // Metro only runs babel-plugin-react-compiler when this is set; see src/reactCompilerCoverage.test.ts.
     reactCompiler: true,

@@ -1701,7 +1701,7 @@ it.live.each([
   Effect.gen(function* () {
     const url = yield* serveWebSocketRoute(subject);
     const socket = yield* Effect.acquireRelease(
-      Effect.sync(() => new WebSocket(url, { origin: "t3code://app" })),
+      Effect.sync(() => new WebSocket(url, { origin: "edoc3t://app" })),
       (socket) => Effect.sync(() => socket.terminate()),
     );
     yield* Effect.promise(

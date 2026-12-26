@@ -140,7 +140,6 @@ import {
 import { pruneNewTaskFlowStates } from "./features/threads/new-task-flow-state";
 import { pruneNewTaskBranchCheckouts } from "./features/threads/NewTaskDraftRouteScreen";
 import { installAppUpdateChecks } from "./features/updates/app-updates";
-import { installStoreUpdateChecks } from "./features/app-store/storeUpdate";
 import { markLaunchSettled } from "./lib/launchSettled";
 import { perfProbe } from "./features/development/perf-probe-hooks";
 
@@ -173,9 +172,9 @@ function getAppStateFromPath(path: string, options: Parameters<typeof getStateFr
 const appLinking = {
   prefixes: [
     Linking.createURL("/"),
-    "t3code://",
-    "t3code-dev://",
-    "t3code-preview://",
+    "edoc3t://",
+    "edoc3t-dev://",
+    "edoc3t-preview://",
     ...(hostedAppUrl ? [hostedAppUrl] : []),
   ],
   config: { initialRouteName: "Home" },
@@ -297,7 +296,6 @@ const appServiceDisposers = [
   installDeviceKeysSync(AppState, deviceSync),
   installAppShortcuts(linkToAppPath),
   installAppUpdateChecks(),
-  installStoreUpdateChecks(),
   installShowcaseCapture(rootPathnameFromState),
 ];
 disposeOnFoundationReplace(typeof module === "undefined" ? undefined : module.hot, () => {

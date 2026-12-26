@@ -261,6 +261,22 @@ export class DesktopCliCommand extends Context.Service<
   }
 >()("@t3tools/desktop/app/DesktopCliCommand") {}
 
+// The private launcher is only for the bundled server. Neither first launch nor
+// the settings IPC should touch PATH, shell profiles, or a user's existing t3.
+const unavailable = Effect.succeed({
+  supported: false,
+  installedPath: null,
+  onPath: false,
+  launcherPath: null,
+} satisfies DesktopCliCommandState);
+export const layer = Layer.succeed(DesktopCliCommand, {
+  state: unavailable,
+  install: unavailable,
+  uninstall: unavailable,
+  addToPath: unavailable,
+  installOnFirstLaunch: Effect.void,
+});
+
 export const make = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const fs = yield* FileSystem.FileSystem;
@@ -767,5 +783,3 @@ export const make = Effect.gen(function* () {
 
   return DesktopCliCommand.of({ state, install, uninstall, addToPath, installOnFirstLaunch });
 });
-
-export const layer = Layer.effect(DesktopCliCommand, make);

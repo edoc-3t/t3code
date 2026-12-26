@@ -133,9 +133,32 @@ const fakePowerShell = (initial: string, inherited: Record<string, string> = {})
 };
 
 const hasPosixShell = NodeChildProcess.spawnSync("sh", ["-c", "true"]).status === 0;
+const windows = HostProcess.Platform.defaultValue() === "win32";
 
 it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
-  it.effect("links the launcher onto PATH and removes only that link", () =>
+  it.effect("keeps a pre-existing t3.cmd when refreshing the Windows private launcher", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped();
+      const baseDir = path.join(home, ".edoc3t");
+      const existing = path.join(baseDir, "bin", "t3.cmd");
+      yield* fs.makeDirectory(path.dirname(existing), { recursive: true });
+      yield* fs.writeFileString(existing, "existing t3 launcher");
+      const install = DesktopCliShim.install.pipe(
+        Effect.provideService(
+          DesktopEnvironment.DesktopEnvironment,
+          environmentFor(path, { home, baseDir, platform: "win32" }),
+        ),
+      );
+      expect(Option.getOrThrow(yield* install)).toBe(path.join(baseDir, "bin", "edoc3t.cmd"));
+      yield* install;
+      expect(yield* fs.readFileString(existing)).toBe("existing t3 launcher");
+    }),
+  );
+
+  // The following two cases exercise POSIX symlinks, colon-separated PATH and zsh profiles.
+  it.effect.skipIf(windows)("links the launcher onto PATH and removes only that link", () =>
     Effect.gen(function* () {
       const env: NodeJS.ProcessEnv = { PATH: "", SHELL: "/bin/zsh" };
       const fs = yield* FileSystem.FileSystem;
@@ -204,7 +227,7 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
     }),
   );
 
-  it.effect("never replaces or removes a t3 it did not create", () =>
+  it.effect.skipIf(windows)("never replaces or removes a t3 it did not create", () =>
     Effect.gen(function* () {
       const env: NodeJS.ProcessEnv = { PATH: "", SHELL: "/bin/zsh" };
       const fs = yield* FileSystem.FileSystem;
@@ -260,9 +283,8 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       expect(registry).toMatchObject({ path: userPath, writes: 0 });
 
       registry.failReads = false;
-      const launcherDir = DesktopCliShim.launcherPath(
-        environmentFor(yield* Path.Path, { home, baseDir: `${home}/.t3`, platform: "win32" }),
-      ).replace(/[\\/]t3\.cmd$/, "");
+      const path = yield* Path.Path;
+      const launcherDir = path.join(home, ".t3", "bin");
       yield* command.install;
       expect(registry.path).toBe(`${userPath};${launcherDir}`);
       yield* command.uninstall;
@@ -290,9 +312,7 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const home = yield* fs.makeTempDirectoryScoped();
-      const launcherDir = DesktopCliShim.launcherPath(
-        environmentFor(path, { home, baseDir: `${home}/.t3`, platform: "win32" }),
-      ).replace(/[\\/]t3\.cmd$/, "");
+      const launcherDir = path.join(home, ".t3", "bin");
       const native = { path: "C:\\Tools", fail: false };
       const store: DesktopCliCommand.WindowsUserPathStoreService = {
         read: async () => {
@@ -412,7 +432,7 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
         expect(yield* fs.exists(installed)).toBe(false);
         expect(yield* fs.readFileString(theirs)).toBe("npm's t3\n");
         // The launcher the Windows command uses is never written in WSL-only mode.
-        expect(yield* fs.exists(path.join(home, ".t3", "bin", "t3.cmd"))).toBe(false);
+        expect(yield* fs.exists(path.join(home, ".t3", "bin", "edoc3t.cmd"))).toBe(false);
       }),
   );
   it.effect.skipIf(!hasPosixShell)(
@@ -422,7 +442,7 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const home = yield* fs.makeTempDirectoryScoped();
-        const launcher = path.join(home, ".t3", "bin", "t3.cmd");
+        const launcher = path.join(home, ".t3", "bin", "edoc3t.cmd");
         yield* fs.makeDirectory(path.dirname(launcher), { recursive: true });
         yield* fs.writeFileString(launcher, "");
         // A distro that fails to start prints nothing.

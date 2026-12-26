@@ -4,6 +4,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import { type CliShimTarget, renderCliShim } from "./DesktopCliShim.ts";
@@ -76,11 +77,12 @@ const isAlive = (pid: number) => {
   }
 };
 
+const windows = HostProcess.Platform.defaultValue() === "win32";
 const hasSetsid = NodeChildProcess.spawnSync("setsid", ["true"]).status === 0;
 
 describe("renderCliShim", () => {
   // The server skips its compile cache only under APPIMAGE; each mount path is new.
-  it("tells the CLI it runs from the mounted AppImage", () => {
+  it.skipIf(windows)("tells the CLI it runs from the mounted AppImage", () => {
     const { appImage, shim } = fakeAppImage();
     const result = run(shim, ["--version"]);
     expect(result.status).toBe(3);
@@ -139,7 +141,7 @@ describe("renderCliShim", () => {
     }
   });
 
-  it("keeps the install's T3 home under sudo, unless one is set", () => {
+  it.skipIf(windows)("keeps the install's own home even if T3CODE_HOME was inherited", () => {
     const root = tempRoot();
     writeExecutable(NodePath.join(root, "app"), REPORTER);
     const shim = writeShim(root, {
@@ -148,12 +150,12 @@ describe("renderCliShim", () => {
       entry: "/bin.mjs",
     });
     expect(run(shim, []).stdout).toContain(`home=${root}/home`);
-    expect(run(shim, [], { T3CODE_HOME: "/elsewhere" }).stdout).toContain("home=/elsewhere");
+    expect(run(shim, [], { T3CODE_HOME: "/elsewhere" }).stdout).toContain(`home=${root}/home`);
     const relative = NodeChildProcess.spawnSync("./bin/t3", [], { cwd: root, encoding: "utf8" });
     expect(relative.stdout).toContain(`cli=${shim}`);
   });
 
-  it("runs an installed app's server directly", () => {
+  it.skipIf(windows)("runs an installed app's server directly", () => {
     const root = tempRoot();
     const executable = NodePath.join(root, "opt", "T3 Code", "t3code");
     writeExecutable(executable, REPORTER);
@@ -169,6 +171,40 @@ describe("renderCliShim", () => {
       "",
     ]);
   });
+
+  it.runIf(windows)(
+    "uses the private Windows launcher even when the shell sets a different home",
+    () => {
+      const root = tempRoot();
+      const entry = NodePath.join(root, "report.cjs");
+      const shimPath = NodePath.join(root, "edoc3t.cmd");
+      const t3Home = NodePath.join(root, "private home");
+      NodeFS.writeFileSync(
+        entry,
+        "console.log(JSON.stringify([process.env.T3CODE_HOME, process.env.T3CODE_CLI_PATH, ...process.argv.slice(2)]))",
+      );
+      NodeFS.writeFileSync(
+        shimPath,
+        renderCliShim({
+          target: { kind: "windows", executable: process.execPath, entry },
+          shimPath,
+          t3Home,
+        }),
+      );
+      const result = NodeChildProcess.spawnSync(
+        "cmd.exe",
+        ["/d", "/c", "edoc3t.cmd", "--version"],
+        {
+          cwd: root,
+          encoding: "utf8",
+          env: { ...process.env, T3CODE_HOME: NodePath.join(root, "upstream") },
+        },
+      );
+      expect(result.status, result.stderr).toBe(0);
+      expect(JSON.parse(result.stdout)).toEqual([t3Home, shimPath, "--version"]);
+      expect(NodeFS.existsSync(NodePath.join(root, "t3.cmd"))).toBe(false);
+    },
+  );
 
   it("writes a Windows launcher that keeps cmd from reinterpreting paths", () => {
     const executable = "C:\\Apps\\R&whoami&X 100%\\!CHANNEL!\\T3 Code.exe";
@@ -188,5 +224,6 @@ describe("renderCliShim", () => {
     );
     expect(bare).toEqual([]);
     expect(lines).toContain('set "T3CODE_CLI_PATH=C:\\Users\\José\\.t3\\bin\\t3.cmd"');
+    expect(lines).toContain('set "T3CODE_HOME=C:\\Users\\José\\.t3"');
   });
 });

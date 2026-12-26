@@ -16,10 +16,10 @@ export const THREAD_LINK_PROTOCOL = "t3-thread";
 const V1_PREFIX = `${THREAD_LINK_PROTOCOL}://v1/`;
 const V2_PREFIX = `${THREAD_LINK_PROTOCOL}://v2/`;
 // Keep links already written by upstream clients readable. New copies use the local app.
-const APP_PREFIX = "t3code://threads/";
+const APP_PREFIX = "edoc3t://threads/";
 const HOSTED_PREFIX = `${DEFAULT_HOSTED_APP_URL}/threads/`;
 const HOSTED_SEGMENT = "[A-Za-z0-9_%-]+(?:\\.+[A-Za-z0-9_%-]+)*";
-const HOSTED_LINK = `(?:t3code://threads/|${HOSTED_PREFIX.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")})${HOSTED_SEGMENT}/${HOSTED_SEGMENT}`;
+const HOSTED_LINK = `(?:edoc3t://threads/|${HOSTED_PREFIX.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")})${HOSTED_SEGMENT}/${HOSTED_SEGMENT}`;
 const THREAD_HREF = String.raw`t3-thread:\/\/v[12]\/`;
 // Unescaped brackets end a label, so consecutive unclosed brackets cannot restart a long scan.
 // Code spans and autolinks bind tighter than brackets, so a label holding ` or < is left to the parser.
@@ -198,7 +198,7 @@ const hostedSegment = (id: string) =>
 /** Opens the thread from anywhere: the hosted app offers the desktop app, the mobile app, or itself. */
 export function hostedThreadLink(ref: ScopedThreadRef, origin?: string): string {
   const path = `/threads/${hostedSegment(ref.environmentId)}/${hostedSegment(ref.threadId)}`;
-  return origin ? new URL(path, origin).toString() : "t3code:/" + path;
+  return origin ? new URL(path, origin).toString() : "edoc3t:/" + path;
 }
 
 const HOSTED_PATH = new RegExp(`^(${HOSTED_SEGMENT})/(${HOSTED_SEGMENT})$`);

@@ -436,7 +436,7 @@ describe("desktop primary bearer refresh", () => {
       "desktop-bearer-token",
   ) {
     vi.stubGlobal("window", {
-      location: { origin: "t3code://app", href: "t3code://app/" },
+      location: { origin: "edoc3t://app", href: "edoc3t://app/" },
       desktopBridge: {
         getLocalEnvironmentEnabled: () => true,
         getLocalEnvironmentBootstraps,

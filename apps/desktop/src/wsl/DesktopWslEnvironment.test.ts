@@ -137,9 +137,9 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
       archivePath,
       archiveSha,
       runtimeId,
-      runtimeParent: `${work}/home/.t3/wsl-runtime`,
-      runtimeRoot: `${work}/home/.t3/wsl-runtime/${runtimeId}`,
-      serverEntry: `${work}/home/.t3/wsl-runtime/${runtimeId}/t3`,
+      runtimeParent: `${work}/home/.edoc3t/wsl-runtime`,
+      runtimeRoot: `${work}/home/.edoc3t/wsl-runtime/${runtimeId}`,
+      serverEntry: `${work}/home/.edoc3t/wsl-runtime/${runtimeId}/t3`,
       installScript,
       install: (archive?: string, sha?: string, t3Home?: string | null) =>
         runShell(installScript(archive, sha, t3Home)),
@@ -235,7 +235,7 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
         "set -eu",
         "work=$(mktemp -d)",
         'home="$work/home"',
-        'runtime_parent="$home/.t3/wsl-runtime"',
+        'runtime_parent="$home/.edoc3t/wsl-runtime"',
         'mkdir -p "$runtime_parent"',
         'make_ready() { mkdir -p "$runtime_parent/$1"; printf ready > "$runtime_parent/$1/.t3code-wsl-runtime-ready"; }',
         "make_ready sha256-current",
@@ -475,7 +475,7 @@ describe("recheckAvailability", () => {
       Layer.provide(
         Layer.mergeAll(
           NodeServices.layer,
-          DesktopConfig.layerTest({ T3CODE_HOME: "/home/test/.t3" }),
+          DesktopConfig.layerTest({ EDOC3T_HOME: "/home/test/.t3" }),
         ),
       ),
     );

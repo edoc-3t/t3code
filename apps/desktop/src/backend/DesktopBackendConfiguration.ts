@@ -435,7 +435,7 @@ const runWslPreflight = Effect.fn("desktop.backendConfiguration.wslPreflight")(f
 
   if (input.runtimeArchive !== null) {
     // Staged runtimes bundle Node and node-pty; provider PATH discovery must not require them.
-    // Probe first: the runtime cache lives under the login shell's T3CODE_HOME.
+    // Probe first: the runtime cache lives under the login shell's EDOC3T_HOME.
     const stagedProbe = yield* wslEnv.probeRuntime(runningDistro);
     if (stagedProbe.ok) {
       const runtime = yield* wslEnv.prepareRuntime(
@@ -588,6 +588,13 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
         __COMPAT_LAYER: withoutWindowsDetectorLayers(hostEnv.__COMPAT_LAYER),
         ELECTRON_RUN_AS_NODE: "1",
         T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1",
+        // The CLI gives T3CODE_HOME priority over the desktop bootstrap. Never
+        // let a globally configured upstream home redirect this child. With
+        // implicit dev settings the bootstrap alone selects the dev/ subfolder.
+        T3CODE_HOME:
+          environment.isDevelopment && Option.isNone(environment.configuredT3Home)
+            ? undefined
+            : environment.baseDir,
         // fork: self-hosted connection
         ...DesktopSelfHost.backendEnvironment({
           publicUrlsFile: DesktopSelfHost.publicUrlsFilePath(environment),
@@ -721,7 +728,7 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
 
   const parentEnvWithoutT3Home: Record<string, string | undefined> = {};
   for (const [key, value] of Object.entries(env)) {
-    if (key === "T3CODE_HOME") continue;
+    if (key.toUpperCase() === "T3CODE_HOME" || key.toUpperCase() === "EDOC3T_HOME") continue;
     parentEnvWithoutT3Home[key] = value;
   }
   const wslEnv = mergeWslEnv(parentEnvWithoutT3Home.WSLENV, forwardedEnvNames);
@@ -795,7 +802,7 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
       "-u",
       "SHELL",
       `PATH=${launchPath}`,
-      ...(preflight.t3Home === null ? [] : [`T3CODE_HOME=${preflight.t3Home}`]),
+      `T3CODE_HOME=${preflight.t3Home ?? "~/.edoc3t"}`,
       ...command,
       "--bootstrap-fd",
       "0",

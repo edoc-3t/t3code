@@ -94,15 +94,16 @@ export function AgentActivityWidget(
               ? (text?.done ?? "Done")
               : "";
   const summaryTint = rows[0] ? phaseTint(rows[0].phase) : secondaryForeground;
+  const appName = "EDoc 3T";
   const emptyMessage = loaded
     ? (props.subtitle ?? text?.noActiveAgents ?? "No active agents")
-    : "Open T3 Code to load agent activity";
+    : `Open ${appName} to load agent activity`;
 
   // Widget taps open the containing app, and every build accepts the prod
   // scheme as a link prefix, so dev and preview builds route this too.
   const rowDeepLink = (row: AgentActivityRowProps | undefined): string | null =>
     row && row.deepLink.startsWith("/") && !row.deepLink.startsWith("//")
-      ? `t3code://${row.deepLink.slice(1)}`
+      ? `edoc3t://${row.deepLink.slice(1)}`
       : null;
   const deepLink = rowDeepLink(rows[0]);
 
@@ -194,7 +195,7 @@ export function AgentActivityWidget(
             lineLimit(1),
           ]}
         >
-          {summary || (accessory ? "T3 Code" : "")}
+          {summary || (accessory ? appName : "")}
         </Text>
         <Spacer minLength={0} />
       </HStack>

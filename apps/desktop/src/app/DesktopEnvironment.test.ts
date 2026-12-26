@@ -3,7 +3,10 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 
+import * as DesktopCliCommand from "./DesktopCliCommand.ts";
+import { launcherPath } from "./DesktopCliShim.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as DesktopConfig from "./DesktopConfig.ts";
 
@@ -38,6 +41,48 @@ const makeEnvironment = (
 ) => DesktopEnvironment.DesktopEnvironment.pipe(Effect.provide(layerEnvironment(overrides, env)));
 
 describe("DesktopEnvironment", () => {
+  it.effect("does not inherit the upstream Windows install's home, identity or port", () =>
+    Effect.gen(function* () {
+      const desktop = yield* makeEnvironment(
+        { platform: "win32", isPackaged: true },
+        {
+          T3CODE_HOME: "/tmp/upstream",
+          T3CODE_PORT: "3773",
+          T3CODE_DESKTOP_USER_DATA_DIR: "/tmp/upstream-profile",
+          T3CODE_DESKTOP_APP_USER_MODEL_ID: "com.t3tools.t3code",
+        },
+      );
+      assert.equal(desktop.displayName, "EDoc 3T");
+      assert.equal(desktop.appUserModelId, "io.github.edoc3t.desktop");
+      assert.equal(desktop.baseDir, "/Users/alice/.edoc3t");
+      assert.equal(desktop.stateDir, "/Users/alice/.edoc3t/userdata");
+      assert.equal(launcherPath(desktop), "/Users/alice/.edoc3t/bin/edoc3t.cmd");
+      assert.isTrue(Option.isNone(desktop.configuredBackendPort));
+      assert.isUndefined(desktop.userDataDirectoryOverride);
+      const overridden = yield* makeEnvironment(
+        { platform: "win32", isPackaged: true },
+        { EDOC3T_PORT: "4785", EDOC3T_HOME: "/tmp/custom", T3CODE_HOME: "/tmp/upstream" },
+      );
+      assert.equal(Option.getOrThrow(overridden.configuredBackendPort), 4785);
+      assert.equal(overridden.stateDir, "/tmp/custom/userdata");
+    }),
+  );
+
+  it.effect("exposes no PATH or shell modification commands to the renderer", () =>
+    Effect.gen(function* () {
+      const cli = yield* DesktopCliCommand.DesktopCliCommand;
+      yield* cli.installOnFirstLaunch;
+      for (const operation of [cli.state, cli.install, cli.uninstall, cli.addToPath]) {
+        assert.deepEqual(yield* operation, {
+          supported: false,
+          installedPath: null,
+          onPath: false,
+          launcherPath: null,
+        });
+      }
+    }).pipe(Effect.provide(DesktopCliCommand.layer)),
+  );
+
   it.effect("uses the packaged Windows server sidecar as the backend root", () =>
     Effect.gen(function* () {
       const environment = yield* makeEnvironment({
@@ -68,8 +113,8 @@ describe("DesktopEnvironment", () => {
       );
       const production = yield* makeEnvironment();
 
-      assert.equal(development.stateDir, "/Users/alice/.t3/dev");
-      assert.equal(production.stateDir, "/Users/alice/.t3/userdata");
+      assert.equal(development.stateDir, "/Users/alice/.edoc3t/dev");
+      assert.equal(production.stateDir, "/Users/alice/.edoc3t/userdata");
     }),
   );
 });

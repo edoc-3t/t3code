@@ -15,7 +15,7 @@ import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopSelfHost from "./DesktopSelfHost.ts";
 
 const layerFor = (baseDir: string, spawned: Ref.Ref<number>, env: Record<string, string> = {}) => {
-  const config = DesktopConfig.layerTest({ T3CODE_HOME: baseDir, ...env });
+  const config = DesktopConfig.layerTest({ EDOC3T_HOME: baseDir, ...env });
   const spawner = ChildProcessSpawner.make(() =>
     Ref.update(spawned, (count) => count + 1).pipe(
       Effect.as(

@@ -8,7 +8,7 @@ import {
 
 describe("threadShareOrigin", () => {
   it("uses the configured app even for a desktop window", () => {
-    expect(threadShareOrigin("t3code://app", true, "https://team.example.test")).toBe(
+    expect(threadShareOrigin("edoc3t://app", true, "https://team.example.test")).toBe(
       "https://team.example.test",
     );
   });
@@ -32,7 +32,7 @@ describe("threadShareOrigin", () => {
     "http://[::1]",
     "https://machine.local",
     "file:///app/index.html",
-    "t3code://app",
+    "edoc3t://app",
     "bad URL",
   ])("does not put %s in a shared link", (page) => {
     expect(threadShareOrigin(page, false, null)).toBeUndefined();
