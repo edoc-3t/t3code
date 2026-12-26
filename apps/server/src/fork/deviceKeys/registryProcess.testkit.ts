@@ -53,68 +53,76 @@ const freePort = () =>
     });
   });
 
-const startRegistry = Effect.acquireRelease(
-  Effect.promise(async () => {
-    const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3x-registry-"));
-    const [api, plugin, ask] = [await freePort(), await freePort(), await freePort()];
-    const env = {
-      ...process.env,
-      T3X_PUBLIC_ORIGIN: REGISTRY_ORIGIN,
-      T3X_DB_PATH: NodePath.join(dir, "registry.db"),
-      T3X_BIND_HOST: "127.0.0.1",
-      T3X_API_PORT: String(api),
-      T3X_PLUGIN_PORT: String(plugin),
-      T3X_ASK_PORT: String(ask),
-    };
-    const child = NodeChildProcess.spawn(
-      process.execPath,
-      [NodePath.join(REGISTRY_DIR, "server.mjs")],
-      { env, stdio: ["ignore", "pipe", "pipe"] },
-    );
-    const stderr: Array<string> = [];
-    child.stderr.on("data", (chunk) => stderr.push(String(chunk)));
-    await new Promise<void>((resolve, reject) => {
-      let buffered = "";
-      child.once("exit", (code) =>
-        reject(new Error(`registry exited ${code}: ${stderr.join("")}`)),
-      );
-      child.stdout.on("data", (chunk) => {
-        buffered += String(chunk);
-        if (buffered.includes('"event":"listening"')) resolve();
-      });
-    });
-    return { child, dir, env, port: api };
-  }),
-  ({ child, dir }) =>
+const startRegistry = (iroh: boolean) =>
+  Effect.acquireRelease(
     Effect.promise(async () => {
-      child.removeAllListeners("exit");
-      if (child.exitCode === null && child.signalCode === null) {
-        await new Promise<void>((resolve) => {
-          child.once("exit", () => resolve());
-          child.kill();
-        });
-      }
-      NodeFS.rmSync(dir, { recursive: true, force: true, maxRetries: 4 });
-    }),
-);
-
-export const layerRegistryProcess = Layer.effect(
-  RegistryProcess,
-  Effect.map(startRegistry, ({ env, port }) => ({
-    port,
-    sent: [],
-    invite: (kind) => {
-      const output = NodeChildProcess.execFileSync(
+      const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3x-registry-"));
+      const [api, plugin, ask] = [await freePort(), await freePort(), await freePort()];
+      const env = {
+        ...process.env,
+        T3X_PUBLIC_ORIGIN: REGISTRY_ORIGIN,
+        T3X_DB_PATH: NodePath.join(dir, "registry.db"),
+        T3X_BIND_HOST: "127.0.0.1",
+        T3X_API_PORT: String(api),
+        T3X_PLUGIN_PORT: String(plugin),
+        T3X_ASK_PORT: String(ask),
+        T3X_INGRESS_PORT: "0",
+        T3X_IROH_ENABLED: iroh ? "1" : "0",
+        T3X_IROH_ACCESS_PORT: "0",
+      };
+      const child = NodeChildProcess.spawn(
         process.execPath,
-        [NodePath.join(REGISTRY_DIR, "cli.mjs"), "invite", "--kind", kind, "--no-qr"],
-        { env, encoding: "utf8" },
+        [NodePath.join(REGISTRY_DIR, "server.mjs")],
+        { env, stdio: ["ignore", "pipe", "pipe"] },
       );
-      const line = output.split("\n").find((entry) => entry.startsWith("t3x1."));
-      if (line === undefined) throw new Error(`no invite in: ${output}`);
-      return line.trim();
-    },
-  })),
-);
+      const stderr: Array<string> = [];
+      child.stderr.on("data", (chunk) => stderr.push(String(chunk)));
+      await new Promise<void>((resolve, reject) => {
+        let buffered = "";
+        child.once("exit", (code) =>
+          reject(new Error(`registry exited ${code}: ${stderr.join("")}`)),
+        );
+        child.stdout.on("data", (chunk) => {
+          buffered += String(chunk);
+          if (buffered.includes('"event":"listening"')) resolve();
+        });
+      });
+      return { child, dir, env, port: api };
+    }),
+    ({ child, dir }) =>
+      Effect.promise(async () => {
+        child.removeAllListeners("exit");
+        if (child.exitCode === null && child.signalCode === null) {
+          await new Promise<void>((resolve) => {
+            child.once("exit", () => resolve());
+            child.kill();
+          });
+        }
+        NodeFS.rmSync(dir, { recursive: true, force: true, maxRetries: 4 });
+      }),
+  );
+
+const registryProcess = (iroh: boolean) =>
+  Layer.effect(
+    RegistryProcess,
+    Effect.map(startRegistry(iroh), ({ env, port }) => ({
+      port,
+      sent: [],
+      invite: (kind) => {
+        const output = NodeChildProcess.execFileSync(
+          process.execPath,
+          [NodePath.join(REGISTRY_DIR, "cli.mjs"), "invite", "--kind", kind, "--no-qr"],
+          { env, encoding: "utf8" },
+        );
+        const line = output.split("\n").find((entry) => entry.startsWith("t3x1."));
+        if (line === undefined) throw new Error(`no invite in: ${output}`);
+        return line.trim();
+      },
+    })),
+  );
+
+export const layerRegistryProcess = registryProcess(false);
+export const layerIrohRegistryProcess = registryProcess(true);
 
 /** What the production code gets as its HttpClient: same requests, aimed at the subprocess, and recorded. */
 export const layerRegistryHttp = Layer.effect(

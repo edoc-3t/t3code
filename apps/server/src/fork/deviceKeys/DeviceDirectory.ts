@@ -9,11 +9,13 @@ import {
   type DeviceVisibilityRegistryState,
   type DevicesSnapshot,
   type DevicesStatus,
+  type RegistryDevicesResponse,
   type DeviceTunnelStatus,
   DeviceVisibility,
   RegistryDevice,
   RegistryHiddenPeer,
 } from "@t3tools/contracts/forkDeviceKeys";
+import { canonicalOrigin } from "@t3tools/shared/forkDeviceKeys/proof";
 import {
   DEFAULT_VISIBILITY,
   isVisibleTo,
@@ -28,7 +30,6 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
-import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
@@ -36,6 +37,7 @@ import * as Stream from "effect/Stream";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as SessionStore from "../../auth/SessionStore.ts";
 import * as DeviceIdentity from "./DeviceIdentity.ts";
+import type { IrohRoute } from "./irohProcess.ts";
 import * as RegistryClient from "./RegistryClient.ts";
 
 export const MEMBERSHIP_SECRET = "fork-device-membership";
@@ -45,6 +47,7 @@ export const VISIBILITY_SECRET = "fork-device-visibility";
 /** What the registry last said about this computer's setting, kept so the CLI's next process can show it. */
 const VISIBILITY_SYNC_SECRET = "fork-device-visibility-sync";
 const SYNC_INTERVAL = Duration.seconds(60);
+const IROH_SYNC_INTERVAL = Duration.seconds(15);
 /** Unknown device ids ask for a refresh; at most one is started per this long, whichever ids they are. */
 const UNKNOWN_DEVICE_REFRESH_GAP_MILLIS = 10_000;
 /** Past this the settings page warns. */
@@ -108,6 +111,8 @@ const encodeStoredList = Schema.encodeSync(Schema.fromJsonString(StoredList));
 type LocalState = {
   readonly membership: Option.Option<Membership>;
   readonly list: Option.Option<StoredList>;
+  /** Only a live registry response can enable transport. Never reconstructed from disk. */
+  readonly iroh: RegistryDevicesResponse["iroh"];
   /** In memory only: the registry said this computer is no longer a member. */
   readonly removed: boolean;
   /** The last value read from the file; `visibility` below re-reads it before anything decides on it. */
@@ -137,20 +142,22 @@ export class DeviceDirectory extends Context.Service<
     readonly state: Effect.Effect<{
       readonly membership: Option.Option<Membership>;
       readonly list: Option.Option<StoredList>;
+      readonly iroh: RegistryDevicesResponse["iroh"];
+      readonly visibility: DeviceVisibility;
       readonly staleness: DeviceListStaleness;
       readonly nowSeconds: number;
     }>;
     readonly status: Effect.Effect<DevicesStatus>;
     /** The current snapshot, then every change. Subscribed before the first read, so none is lost. */
     readonly changes: Stream.Stream<DevicesSnapshot>;
-    /** One pull from the registry, then the reconcile. The 60-second tick and `devices.refresh` run it. */
+    /** One pull from the registry, then the reconcile. The periodic tick and `devices.refresh` run it. */
     readonly sync: Effect.Effect<DevicesStatus, DeviceKeysError>;
     /**
      * A pass named a device this list does not have: sync in the background, without waiting, so the
      * next try may find it. One at a time, and at most one per 10 seconds; nothing when not joined.
      */
     readonly refreshSoon: Effect.Effect<void>;
-    /** Syncs immediately, then every 60 seconds, forever. The layer forks it once the server is active. */
+    /** Poll faster when the registry supplies short-lived iroh routes. */
     readonly syncLoop: Effect.Effect<unknown>;
     /** The only way in or out of membership besides a sync that finds this computer removed. */
     readonly adopt: (membership: Membership) => Effect.Effect<void, DeviceKeysError>;
@@ -159,6 +166,7 @@ export class DeviceDirectory extends Context.Service<
     readonly withGate: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
     readonly tunnelOrigin: Effect.Effect<Option.Option<string>>;
     readonly setTunnelStatus: (status: DeviceTunnelStatus) => Effect.Effect<void>;
+    readonly setIrohRoutes: (routes: ReadonlyMap<string, IrohRoute>) => Effect.Effect<void>;
     /** Re-reads the list file written by the CLI or another process into memory. */
     readonly reload: Effect.Effect<void>;
     /**
@@ -178,6 +186,15 @@ export class DeviceDirectory extends Context.Service<
 const MAX_DELIVERIES = 3;
 
 const HIDDEN_FROM_ALL: DeviceVisibility = { mode: "hidden_from_all", deviceIds: [] };
+
+const pinnedIroh = (iroh: RegistryDevicesResponse["iroh"], origin: string) => {
+  if (!iroh) return undefined;
+  try {
+    return canonicalOrigin(iroh.relayUrl) === canonicalOrigin(origin) ? iroh : undefined;
+  } catch {
+    return undefined;
+  }
+};
 
 type VisibilityRead =
   | { readonly readable: true; readonly visibility: DeviceVisibility }
@@ -205,6 +222,7 @@ const make = Effect.gen(function* () {
   const layerScope = yield* Effect.scope;
   const changes = yield* PubSub.unbounded<DevicesSnapshot>();
   const tunnel = yield* Ref.make<DeviceTunnelStatus>({ status: "disabled", lastError: null });
+  const irohRoutes = yield* Ref.make<ReadonlyMap<string, IrohRoute>>(new Map());
 
   const readMembership = Effect.suspend(() => secrets.get(MEMBERSHIP_SECRET)).pipe(
     Effect.map((bytes) =>
@@ -303,6 +321,7 @@ const make = Effect.gen(function* () {
   const state = yield* Ref.make<LocalState>({
     membership: initialMembership,
     list: yield* readList(initialMembership),
+    iroh: undefined,
     removed: false,
     visibility: initialVisibility,
     visibilityUnreadable: !initialRead.readable,
@@ -353,13 +372,18 @@ const make = Effect.gen(function* () {
     return toStatus(yield* Ref.get(state), yield* nowSeconds, yield* Ref.get(tunnel));
   });
 
-  const toEntry = (device: RegistryDevice, selfId: string | undefined): DeviceListEntry => ({
+  const toEntry = (
+    device: RegistryDevice,
+    selfId: string | undefined,
+    route?: IrohRoute,
+  ): DeviceListEntry => ({
     id: device.id,
     name: device.name,
     kind: device.kind,
     ...(device.subdomain === undefined ? {} : { subdomain: device.subdomain }),
     ...(device.url === undefined ? {} : { url: device.url }),
     ...(device.online === undefined ? {} : { online: device.online }),
+    ...route,
     createdAt: device.createdAt,
     lastSeenAt: device.lastSeenAt,
     self: device.id === selfId,
@@ -368,12 +392,26 @@ const make = Effect.gen(function* () {
   const snapshot = Effect.gen(function* () {
     const local = yield* Ref.get(state);
     const selfId = Option.getOrUndefined(local.membership)?.deviceId;
+    const routes = local.iroh ? yield* Ref.get(irohRoutes) : undefined;
     return {
       status: toStatus(local, yield* nowSeconds, yield* Ref.get(tunnel)),
       rev: Option.match(local.list, { onNone: () => null, onSome: (list) => list.rev }),
       devices: Option.match(local.list, {
         onNone: () => [],
-        onSome: (list) => list.devices.map((device) => toEntry(device, selfId)),
+        onSome: (list) =>
+          list.devices.map((device) =>
+            toEntry(
+              device,
+              selfId,
+              device.kind === "computer" &&
+                device.id !== selfId &&
+                device.irohEndpointId &&
+                !local.visibilityUnreadable &&
+                isVisibleTo(local.visibility, device.id)
+                ? routes?.get(device.irohEndpointId)
+                : undefined,
+            ),
+          ),
       }),
     } satisfies DevicesSnapshot;
   });
@@ -419,6 +457,7 @@ const make = Effect.gen(function* () {
     yield* Ref.set(state, {
       membership: Option.none(),
       list: Option.none(),
+      iroh: undefined,
       removed: reason === "removed",
       visibility: DEFAULT_VISIBILITY,
       visibilityUnreadable: false,
@@ -468,6 +507,7 @@ const make = Effect.gen(function* () {
     yield* Ref.set(state, {
       membership,
       list: yield* readList(membership),
+      iroh: undefined,
       removed: Option.isNone(membership) && current.removed,
       visibility: read.readable ? read.visibility : HIDDEN_FROM_ALL,
       visibilityUnreadable: !read.readable,
@@ -556,7 +596,13 @@ const make = Effect.gen(function* () {
     if (fetched._tag === "Failure") {
       const error = fetched.failure;
       if (error.kind === "rejected" && error.code === "device_unknown") {
-        yield* gate.withPermits(1)(clearLocked("removed"));
+        yield* gate.withPermits(1)(
+          Effect.gen(function* () {
+            if (Option.getOrUndefined((yield* Ref.get(state)).membership) === membership) {
+              yield* clearLocked("removed");
+            }
+          }),
+        );
       } else {
         yield* Effect.logWarning("Device list sync failed; keeping the last list.", {
           kind: error.kind,
@@ -570,8 +616,16 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const now = yield* nowSeconds;
         const before = yield* Ref.get(state);
-        if (Option.isNone(before.membership)) return;
+        // A slow refresh from a previous membership must not restore its routing table.
+        if (Option.getOrUndefined(before.membership) !== membership) return;
         const body = fetched.success;
+        if (
+          before.list !== local.list &&
+          Option.isSome(before.list) &&
+          before.list.value.rev > body.rev
+        ) {
+          return;
+        }
         const next: StoredList = {
           v: 1,
           rev: body.rev,
@@ -586,7 +640,11 @@ const make = Effect.gen(function* () {
           return;
         }
         yield* persistList(next);
-        yield* Ref.update(state, (current) => ({ ...current, list: Option.some(next) }));
+        yield* Ref.update(state, (current) => ({
+          ...current,
+          list: Option.some(next),
+          iroh: pinnedIroh(body.iroh, membership.registryOrigin),
+        }));
         // A computer hidden from this one still signs in to it, so its sessions stay.
         yield* reconcile(everyKnownId(next), (yield* Ref.get(state)).visibility);
         // Every successful answer moves `fetchedAt`, which clients show as the last sync.
@@ -633,7 +691,14 @@ const make = Effect.gen(function* () {
     Effect.catch((error) =>
       Effect.logWarning("Device list sync failed.", { error: error.message }),
     ),
-    Effect.repeat(Schedule.spaced(SYNC_INTERVAL)),
+    Effect.andThen(
+      Ref.get(state).pipe(
+        Effect.flatMap((current) =>
+          Effect.sleep(current.iroh ? IROH_SYNC_INTERVAL : SYNC_INTERVAL),
+        ),
+      ),
+    ),
+    Effect.forever,
   );
 
   return DeviceDirectory.of({
@@ -643,6 +708,8 @@ const make = Effect.gen(function* () {
       return {
         membership: local.membership,
         list: local.list,
+        iroh: local.iroh,
+        visibility: local.visibilityUnreadable ? HIDDEN_FROM_ALL : local.visibility,
         staleness: stalenessOf(local.list, now),
         nowSeconds: now,
       };
@@ -671,6 +738,7 @@ const make = Effect.gen(function* () {
           yield* Ref.set(state, {
             membership: Option.some(membership),
             list: Option.none(),
+            iroh: undefined,
             removed: false,
             visibility: DEFAULT_VISIBILITY,
             visibilityUnreadable: false,
@@ -690,6 +758,20 @@ const make = Effect.gen(function* () {
     setTunnelStatus: Effect.fn("DeviceDirectory.setTunnelStatus")((next: DeviceTunnelStatus) =>
       Ref.set(tunnel, next).pipe(Effect.andThen(publish)),
     ),
+    setIrohRoutes: Effect.fn("DeviceDirectory.setIrohRoutes")(function* (next) {
+      const previous = yield* Ref.getAndSet(irohRoutes, next);
+      // Publish path and availability transitions immediately. A new RTT alone
+      // rides the next directory snapshot instead of waking every subscriber.
+      if (
+        previous.size !== next.size ||
+        [...next].some(([id, route]) => {
+          const old = previous.get(id);
+          return old?.irohPort !== route.irohPort || old.irohPath?.kind !== route.irohPath?.kind;
+        })
+      ) {
+        yield* publish;
+      }
+    }),
     reload,
     visibility: readVisibility,
     setVisibility: Effect.fn("DeviceDirectory.setVisibility")(function* (input) {

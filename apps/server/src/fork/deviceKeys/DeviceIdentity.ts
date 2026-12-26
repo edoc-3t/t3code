@@ -27,6 +27,7 @@ export class DeviceStoreError extends Schema.TaggedError<DeviceStoreError>()("De
 }
 
 export const DEVICE_KEY_SECRET = "fork-device-key";
+const IROH_SECRET = "fork-device-iroh-key";
 
 const KeyDocument = Schema.Struct({ v: Schema.Literal(1), d: Schema.String });
 const decodeKeyDocument = Schema.decodeUnknownOption(Schema.fromJsonString(KeyDocument));
@@ -38,6 +39,8 @@ export class DeviceIdentity extends Context.Service<
     /** None when this computer has never joined (or has left). */
     readonly peek: Effect.Effect<Option.Option<DeviceKeyPair>, DeviceStoreError>;
     readonly getOrCreate: Effect.Effect<DeviceKeyPair, DeviceStoreError>;
+    /** A separate transport identity. Never give the tunnel process the device signing key. */
+    readonly irohSecret: Effect.Effect<string, DeviceStoreError>;
     readonly remove: Effect.Effect<void, DeviceStoreError>;
   }
 >()("t3/fork/deviceKeys/DeviceIdentity") {}
@@ -86,7 +89,20 @@ const make = Effect.gen(function* () {
         return key;
       }),
     ),
-    remove: lock.withPermits(1)(secrets.remove(DEVICE_KEY_SECRET).pipe(Effect.mapError(io))),
+    irohSecret: lock.withPermits(1)(
+      Effect.gen(function* () {
+        const bytes = yield* secrets.getOrCreateRandom(IROH_SECRET, 32).pipe(Effect.mapError(io));
+        if (bytes.length !== 32) {
+          return yield* new DeviceStoreError({ resource: "iroh key", problem: "corrupt" });
+        }
+        return Buffer.from(bytes).toString("hex");
+      }),
+    ),
+    remove: lock.withPermits(1)(
+      secrets
+        .remove(DEVICE_KEY_SECRET)
+        .pipe(Effect.andThen(secrets.remove(IROH_SECRET)), Effect.mapError(io)),
+    ),
   });
 });
 

@@ -1139,6 +1139,7 @@ export const DESKTOP_EXTRA_RESOURCES = [
     from: "apps/desktop/prod-resources/resource-monitor",
     to: "resource-monitor",
   },
+  { from: "apps/desktop/prod-resources/iroh", to: "iroh" },
 ] as const;
 export const LINUX_CAPTURE_EXTRA_RESOURCES = [
   {
@@ -1160,6 +1161,7 @@ export const LINUX_BROWSER_SECRET_EXTRA_RESOURCES = [
 ] as const;
 export const LINUX_REQUIRED_RESOURCE_EXECUTABLES = [
   `resource-monitor/${resourceMonitorExecutableName("linux")}`,
+  "iroh/edoc-iroh",
   "kde-capture/t3-kde-snap-shot",
   "hyprland-capture/t3-hyprland-snap-shot",
   "browser-secret/t3-browser-secret",
@@ -2502,7 +2504,8 @@ export const stageLinuxCaptureHelper = Effect.fn("stageLinuxCaptureHelper")(func
   }
 });
 
-export const stageResourceMonitor = Effect.fn("stageResourceMonitor")(function* (input: {
+const stageNativeHelper = Effect.fn("stageNativeHelper")(function* (input: {
+  readonly helper: "resource-monitor" | "iroh";
   readonly repoRoot: string;
   readonly stageResourcesDir: string;
   readonly platform: typeof BuildPlatform.Type;
@@ -2511,8 +2514,13 @@ export const stageResourceMonitor = Effect.fn("stageResourceMonitor")(function* 
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const manifestPath = path.join(input.repoRoot, "native/resource-monitor/Cargo.toml");
-  const executableName = resourceMonitorExecutableName(input.platform);
+  const manifestPath = path.join(input.repoRoot, "native", input.helper, "Cargo.toml");
+  const executableName =
+    input.helper === "iroh"
+      ? input.platform === "win"
+        ? "edoc-iroh.exe"
+        : "edoc-iroh"
+      : resourceMonitorExecutableName(input.platform);
   const rustTargets = resolveResourceMonitorRustTargets(input.platform, input.arch);
   const reuseResourceMonitor = yield* Config.Boolean("T3CODE_DESKTOP_REUSE_RESOURCE_MONITOR").pipe(
     Config.withDefault(false),
@@ -2520,11 +2528,12 @@ export const stageResourceMonitor = Effect.fn("stageResourceMonitor")(function* 
   const builtBinaries: string[] = [];
 
   for (const rustTarget of rustTargets) {
-    if (!reuseResourceMonitor) {
+    if (!reuseResourceMonitor || input.helper === "iroh") {
       const spawnCommand = yield* resolveSpawnCommand("cargo", [
         "build",
         "--locked",
         "--release",
+        ...(input.helper === "iroh" ? ["--bin", "edoc-iroh"] : []),
         "--manifest-path",
         manifestPath,
         "--target",
@@ -2536,7 +2545,7 @@ export const stageResourceMonitor = Effect.fn("stageResourceMonitor")(function* 
           shell: spawnCommand.shell,
         }),
         {
-          label: `cargo build resource monitor (${rustTarget})`,
+          label: `cargo build ${input.helper} (${rustTarget})`,
           verbose: input.verbose,
         },
       );
@@ -2544,7 +2553,9 @@ export const stageResourceMonitor = Effect.fn("stageResourceMonitor")(function* 
 
     const binaryPath = path.join(
       input.repoRoot,
-      "native/resource-monitor/target",
+      "native",
+      input.helper,
+      "target",
       rustTarget,
       "release",
       executableName,
@@ -2557,13 +2568,13 @@ export const stageResourceMonitor = Effect.fn("stageResourceMonitor")(function* 
         arch: input.arch,
       });
     }
-    if (reuseResourceMonitor) {
+    if (reuseResourceMonitor && input.helper === "resource-monitor") {
       yield* Effect.log(`[desktop-artifact] Reusing cached resource monitor (${rustTarget}).`);
     }
     builtBinaries.push(binaryPath);
   }
 
-  const destinationDirectory = path.join(input.stageResourcesDir, "resource-monitor");
+  const destinationDirectory = path.join(input.stageResourcesDir, input.helper);
   const destinationPath = path.join(destinationDirectory, executableName);
   yield* fs.remove(destinationDirectory, { recursive: true, force: true }).pipe(Effect.ignore);
   yield* fs.makeDirectory(destinationDirectory, { recursive: true });
@@ -2574,7 +2585,7 @@ export const stageResourceMonitor = Effect.fn("stageResourceMonitor")(function* 
     yield* runCommand(
       ChildProcess.make("lipo", ["-create", ...builtBinaries, "-output", destinationPath]),
       {
-        label: "lipo resource monitor universal binary",
+        label: `lipo ${input.helper} universal binary`,
         verbose: input.verbose,
       },
     );
@@ -3650,6 +3661,13 @@ export const validateWindowsPackagedPayload = Effect.fn(
     "resource-monitor",
     resourceMonitorExecutableName("win"),
   );
+  if (!(yield* isFile(path.join(resourcesDir, "iroh", "edoc-iroh.exe")))) {
+    return yield* new WindowsPackagedPayloadValidationError({
+      reason: "unpacked-native-missing",
+      packagedAppDir,
+      missingFiles: ["iroh/edoc-iroh.exe"],
+    });
+  }
   if (!(yield* isFile(resourceMonitorPath))) {
     return yield* new WindowsPackagedPayloadValidationError({
       reason: "resource-monitor-missing",
@@ -4154,13 +4172,15 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   if (options.platform !== "win") {
     yield* fs.copy(distDirs.serverDist, path.join(stageAppDir, "apps/server/dist"));
   }
-  yield* stageResourceMonitor({
-    repoRoot,
-    stageResourcesDir,
-    platform: options.platform,
-    arch: options.arch,
-    verbose: options.verbose,
-  });
+  for (const helper of ["resource-monitor", "iroh"] as const)
+    yield* stageNativeHelper({
+      helper,
+      repoRoot,
+      stageResourcesDir,
+      platform: options.platform,
+      arch: options.arch,
+      verbose: options.verbose,
+    });
   if (options.platform === "linux") {
     for (const backend of ["kde", "hyprland"] as const)
       yield* stageLinuxCaptureHelper({

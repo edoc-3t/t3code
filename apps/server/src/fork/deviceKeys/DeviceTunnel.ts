@@ -25,6 +25,7 @@ import { startBuiltinTunnel, TunnelRejected } from "./BuiltinTunnel.ts";
 import { tunnelTransport } from "./tunnelTransport.ts";
 import * as DeviceDirectory from "./DeviceDirectory.ts";
 import * as DeviceIdentity from "./DeviceIdentity.ts";
+import * as DeviceIroh from "./DeviceIroh.ts";
 import { writeFileAtomic } from "./atomicWrite.ts";
 import { writeDevicePublicUrl } from "./devicePublicUrlSync.ts";
 import * as FrpBinary from "./frpBinary.ts";
@@ -477,4 +478,6 @@ export const layer = (options: DeviceTunnelOptions = {}) =>
 
 /** server.ts: gives the tunnel the listener's port, and connects once the server is active. */
 export const withDeviceTunnel = <A, E, R>(served: Layer.Layer<A, E, R>) =>
-  layer().pipe(Layer.provideMerge(served as Layer.Layer<A | TunnelListener.TunnelListener, E, R>));
+  Layer.merge(layer(), DeviceIroh.layer()).pipe(
+    Layer.provideMerge(served as Layer.Layer<A | TunnelListener.TunnelListener, E, R>),
+  );

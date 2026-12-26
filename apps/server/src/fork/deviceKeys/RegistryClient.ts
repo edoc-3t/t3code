@@ -77,6 +77,10 @@ export class RegistryClient extends Context.Service<
     readonly listDevices: (
       target: RegistryTarget,
     ) => Effect.Effect<RegistryDevicesResponse, RegistryClientError>;
+    readonly registerIroh: (
+      target: RegistryTarget,
+      endpointId: string,
+    ) => Effect.Effect<void, RegistryClientError>;
     readonly createInvite: (
       target: RegistryTarget,
       kind: DeviceKind,
@@ -230,6 +234,19 @@ const make = Effect.gen(function* () {
       const body = yield* decode(RegistryDevicesResponse, result.json);
       yield* requireRegistry(target, body.registryId);
       return body;
+    }),
+    registerIroh: Effect.fn("RegistryClient.registerIroh")(function* (target, endpointId) {
+      const result = yield* send({
+        origin: target.origin,
+        method: "POST",
+        path: "/v1/iroh",
+        body: { endpointId },
+        proof: proofOf(target),
+      });
+      if (result.status !== 200) {
+        return yield* new RegistryClientError({ kind: "protocol", status: result.status });
+      }
+      yield* decode(Schema.Struct({ ok: Schema.Literal(true) }), result.json);
     }),
     createInvite: Effect.fn("RegistryClient.createInvite")(function* (target, kind) {
       const result = yield* send({

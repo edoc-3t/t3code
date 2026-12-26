@@ -5,6 +5,7 @@ import type {
   DeviceKind,
   DeviceVisibility,
   RegistryDevice,
+  RegistryDevicesResponse,
   RegistryHiddenPeer,
 } from "@t3tools/contracts/forkDeviceKeys";
 import {
@@ -23,6 +24,7 @@ export const FAKE_REGISTRY_ID = "fakereg2";
 
 export interface FakeRegistryState {
   rev: number;
+  iroh?: RegistryDevicesResponse["iroh"];
   devices: Array<RegistryDevice>;
   reachable: boolean;
   /** The registry no longer knows the asking device. */
@@ -164,6 +166,7 @@ export const layerFakeRegistry = Layer.unwrap(
               return {
                 registryId: FAKE_REGISTRY_ID,
                 rev: state.rev,
+                ...(state.iroh === undefined ? {} : { iroh: state.iroh }),
                 devices: state.devices.map((device) =>
                   state.visibilitySupported && device.id === target.deviceId
                     ? { ...device, visibility: state.visibility }
@@ -171,6 +174,17 @@ export const layerFakeRegistry = Layer.unwrap(
                 ),
                 ...(state.hiddenPeers.length === 0 ? {} : { hiddenPeers: [...state.hiddenPeers] }),
               };
+            }),
+          ),
+        ),
+      registerIroh: (target, endpointId) =>
+        gate(target).pipe(
+          Effect.andThen(
+            Effect.sync(() => {
+              record("registerIroh", endpointId);
+              state.devices = state.devices.map((device) =>
+                device.id === target.deviceId ? { ...device, irohEndpointId: endpointId } : device,
+              );
             }),
           ),
         ),

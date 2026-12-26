@@ -25,6 +25,9 @@ it.effect("creates the key once, reads it back after a restart, and keeps the fi
     const identity = yield* DeviceIdentity.DeviceIdentity;
     assert.isTrue(Option.isNone(yield* identity.peek));
     const created = yield* identity.getOrCreate;
+    const iroh = yield* identity.irohSecret;
+    assert.match(iroh, /^[0-9a-f]{64}$/);
+    assert.notEqual(iroh, Buffer.from(created.privateKey).toString("hex"));
     assert.equal((yield* identity.getOrCreate).id, created.id);
     assert.equal(Option.getOrThrow(yield* identity.peek).id, created.id);
 
@@ -35,6 +38,11 @@ it.effect("creates the key once, reads it back after a restart, and keeps the fi
       restarted,
     );
     assert.equal(Option.getOrThrow(again).id, created.id);
+    const sameIroh = yield* Effect.provide(
+      DeviceIdentity.DeviceIdentity.pipe(Effect.flatMap((service) => service.irohSecret)),
+      restarted,
+    );
+    assert.equal(sameIroh, iroh);
 
     const { secretsDir } = yield* ServerConfig.ServerConfig;
     const file = NodePath.join(secretsDir, `${DeviceIdentity.DEVICE_KEY_SECRET}.bin`);
@@ -43,6 +51,8 @@ it.effect("creates the key once, reads it back after a restart, and keeps the fi
     if (HostProcess.Platform.defaultValue() !== "win32")
       assert.equal(NodeFS.statSync(secretsDir).mode & 0o777, 0o700);
     assert.notInclude(NodeFS.readFileSync(file, "utf8"), created.id);
+    yield* identity.remove;
+    assert.notEqual(yield* identity.irohSecret, iroh);
   }).pipe(Effect.provide(layer), Effect.scoped),
 );
 

@@ -27,6 +27,7 @@ import {
   REGISTRY_ORIGIN,
   RegistryProcess,
   layerRegistryHttp,
+  layerIrohRegistryProcess,
   layerRegistryProcess,
 } from "./registryProcess.testkit.ts";
 
@@ -131,6 +132,45 @@ const joinOther = Effect.fn("joinOther")(function* (
 });
 
 describe("against the real registry", () => {
+  it.live(
+    "registers the transport endpoint with a signed request and refreshes the device list",
+    () =>
+      Effect.gen(function* () {
+        const { registry, client, service, directory } = yield* start;
+        yield* service.join({ invite: registry.invite("computer"), name: "Studio" });
+        const other = yield* joinOther(registry.invite("computer"), {
+          name: "Laptop",
+          kind: "computer",
+          environmentId: "env-laptop",
+        });
+        const endpoint = "ab".repeat(32);
+        yield* client.registerIroh(other.target, endpoint);
+        yield* service.refresh;
+        const state = yield* directory.state;
+        assert.equal(state.iroh?.relayUrl, REGISTRY_ORIGIN);
+        assert.equal(
+          Option.getOrThrow(state.list).devices.find((d) => d.id === other.key.id)?.irohEndpointId,
+          endpoint,
+        );
+        yield* client.setVisibility(other.target, { mode: "hidden_from_all", deviceIds: [] });
+        yield* service.refresh;
+        const list = Option.getOrThrow((yield* directory.state).list);
+        assert.isFalse(list.devices.some((d) => d.id === other.key.id));
+        assert.deepEqual(list.hiddenPeers, [
+          { id: other.key.id, kind: "computer", jwk: other.key.jwk },
+        ]);
+      }).pipe(
+        Effect.provide(
+          layerMemoryWith(
+            RegistryClient.layer.pipe(
+              Layer.provide(layerRegistryHttp),
+              Layer.provideMerge(layerIrohRegistryProcess),
+            ),
+          ),
+        ),
+      ),
+  );
+
   it.live(
     "joins, syncs, invites, renames and removes, sending every body with a Content-Length",
     () =>

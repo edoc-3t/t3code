@@ -587,6 +587,13 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
         ...backendChildEnvPatch(),
         __COMPAT_LAYER: withoutWindowsDetectorLayers(hostEnv.__COMPAT_LAYER),
         ELECTRON_RUN_AS_NODE: "1",
+        EDOC3T_IROH_PATH:
+          hostEnv.EDOC3T_IROH_PATH ??
+          environment.path.join(
+            environment.isPackaged ? environment.resourcesPath : environment.rootDir,
+            environment.isPackaged ? "iroh" : "native/iroh/target/debug",
+            environment.platform === "win32" ? "edoc-iroh.exe" : "edoc-iroh",
+          ),
         T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1",
         // The CLI gives T3CODE_HOME priority over the desktop bootstrap. Never
         // let a globally configured upstream home redirect this child. With
