@@ -678,6 +678,7 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
   readonly version: string;
   readonly outputDir: string;
   readonly resourceMonitorDir: Option.Option<string>;
+  readonly irohBinary: Option.Option<string>;
   readonly notarySubmissionFile: Option.Option<string>;
 }) {
   const fs = yield* FileSystem.FileSystem;
@@ -727,6 +728,16 @@ const buildCliArchive = Effect.fn("buildCliArchive")(function* (input: {
   yield* fs.copyFile(builtExecutable, path.join(contentDir, executableName));
   yield* stageWebClient(webClient, path.join(contentDir, "client"));
   yield* fs.copy(resourceMonitorDir, path.join(contentDir, "resource-monitor"));
+  if (Option.isSome(input.irohBinary)) {
+    const iroh = path.join(
+      contentDir,
+      "iroh",
+      input.platform === "win" ? "edoc-iroh.exe" : "edoc-iroh",
+    );
+    yield* fs.makeDirectory(path.dirname(iroh), { recursive: true });
+    yield* fs.copyFile(input.irohBinary.value, iroh);
+    if (input.platform !== "win") yield* fs.chmod(iroh, 0o755);
+  }
   yield* stageRuntimeExternals({
     repoRoot,
     stageDir: contentDir,
@@ -803,6 +814,10 @@ const command = Command.make(
       Flag.withDescription("Release version for the archive name."),
     ),
     outputDir: Flag.String("output-dir").pipe(Flag.withDefault("release-cli")),
+    irohBinary: Flag.String("iroh-binary").pipe(
+      Flag.withDescription("Include the native device transport built for this target."),
+      Flag.optional,
+    ),
     resourceMonitorDir: Flag.String("resource-monitor-dir").pipe(
       Flag.withDescription(
         "Directory laid out like dist/resource-monitor (defaults to apps/server/dist/resource-monitor).",
