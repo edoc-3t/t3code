@@ -405,7 +405,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       const stable = yield* appImageName("0.0.37");
       const nightly = yield* appImageName("0.0.38-nightly.20261026.3740");
 
-      assert.notInclude(stable, "${version}");
+      assert.equal(stable, "EDoc-3T-${arch}.${ext}");
       assert.notInclude(nightly, "${version}");
       assert.notEqual(stable, nightly);
     }).pipe(
@@ -929,7 +929,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     });
 
     assert.deepStrictEqual(configuration, {
-      appId: "com.t3tools.t3code",
+      appId: "io.github.edoc3t.desktop",
       teamId: "ABC1234567",
       rpDomains: ["example.clerk.accounts.dev"],
       provisioningProfilePath: "/tmp/t3code.provisionprofile",
@@ -952,7 +952,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       "clerk.example.com",
       "example.clerk.accounts.dev",
     ]);
-    assert.include(entitlements, "<string>ABC1234567.com.t3tools.t3code</string>");
+    assert.include(entitlements, "<string>ABC1234567.io.github.edoc3t.desktop</string>");
     assert.include(entitlements, "<string>webcredentials:clerk.example.com</string>");
     assert.include(entitlements, "<string>webcredentials:example.clerk.accounts.dev</string>");
     assert.include(entitlements, "<key>com.apple.security.cs.allow-jit</key>");
@@ -1033,7 +1033,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     );
   });
 
-  it.effect("keeps the Windows installer separate from upstream", () =>
+  it.effect("keeps desktop packages and URL handlers separate from upstream", () =>
     Effect.gen(function* () {
       const config = yield* createBuildConfig(
         "win",
@@ -1048,6 +1048,28 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       assert.equal(config.productName, "EDoc 3T");
       assert.notProperty(config, "afterPack");
       assert.equal(config.artifactName, "EDoc-3T-${version}-win-${arch}.${ext}");
+      for (const platform of ["linux", "mac"] as const) {
+        const other = yield* createBuildConfig(
+          platform,
+          platform === "linux" ? "AppImage" : "dmg",
+          "1.2.3",
+          false,
+          false,
+          undefined,
+          undefined,
+        );
+        assert.equal(other.appId, config.appId);
+        assert.equal(other.productName, config.productName);
+        assert.equal(other.artifactName, "EDoc-3T-${version}-${arch}.${ext}");
+        assert.deepInclude(other[platform], {
+          target: platform === "linux" ? ["AppImage", "deb"] : ["dmg", "zip"],
+          ...(platform === "linux" ? { executableName: "edoc3t" } : {}),
+        });
+        assert.deepNestedPropertyVal(other, `${platform}.protocols[0].schemes`, [
+          "edoc3t",
+          "edoc3t-dev",
+        ]);
+      }
     }),
   );
 

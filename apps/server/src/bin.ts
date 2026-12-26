@@ -16,14 +16,10 @@ async function loadCliMain(): Promise<typeof import("./binMain.ts")> {
   const require = NodeModule.createRequire(import.meta.url);
   // require() resolves links in the executable path, such as a Windows junction.
   const cliUrl = NodeURL.pathToFileURL(require.resolve(process.execPath)).href;
-  // The Linux release and the Windows WSL backend share this self-contained runtime.
+  // All CLI archives, including the embedded WSL runtime, carry their own device transport.
   // Keep the service launcher's explicit-home check outside this ordinary CLI bootstrap.
-  // oxlint-disable-next-line t3code/no-global-process-runtime -- Runs before the CLI runtime exists.
-  if (process.platform === "linux") {
-    process.env.EDOC3T_RESOURCES_PATH ??= NodeURL.fileURLToPath(new URL(".", cliUrl));
-    process.env.T3CODE_HOME ??=
-      process.env.EDOC3T_HOME || NodePath.join(NodeOS.homedir(), ".edoc3t");
-  }
+  process.env.EDOC3T_RESOURCES_PATH ??= NodeURL.fileURLToPath(new URL(".", cliUrl));
+  process.env.T3CODE_HOME ??= process.env.EDOC3T_HOME || NodePath.join(NodeOS.homedir(), ".edoc3t");
   // The CLI's chunks are assets that appear to sit beside the executable. The hooks stay
   // registered because the CLI imports most of its chunks lazily.
   const assets = new Map([[cliUrl, "binMain.mjs"]]);
