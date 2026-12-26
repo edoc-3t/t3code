@@ -214,6 +214,9 @@ jobs:
           cat > "$RUNNER_TEMP/notes.md" <<'EOF'
           Native clients can connect directly over QUIC, use your iroh relay, or fall back to the existing HTTPS tunnel.
 
+          - Review generated files and links per reply or across a thread. The composer shows context usage and measured output speed when available.
+          - Android can receive task alerts directly from the self-hosted server. Update the server and desktop hosts, then enable Server notifications on the phone. Android displays a persistent notification. If upgrading from an ntfy deployment, stop that service using your old Compose file first.
+
           - Windows x64 and ARM64 installers include native and WSL backends. The installers and Windows CLI are unsigned.
           - Linux x64 and ARM64 desktop builds are available as AppImage and Debian packages.
           - macOS Intel and Apple Silicon builds are not Developer ID signed or notarized.

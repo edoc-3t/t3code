@@ -19,7 +19,8 @@ jobs:
       fail-fast: false
       matrix:
         arch: [x64, arm64]
-    runs-on: ${{ inputs.platform == 'mac' && 'macos-26' || inputs.platform == 'win' && (matrix.arch == 'x64' && 'windows-2022' || 'windows-11-arm') || (matrix.arch == 'x64' && 'ubuntu-24.04' || 'ubuntu-24.04-arm') }}
+    # The packaged Electron process must run here to prepare the server bytecode.
+    runs-on: ${{ inputs.platform == 'mac' && (matrix.arch == 'x64' && 'macos-26-intel' || 'macos-26') || inputs.platform == 'win' && (matrix.arch == 'x64' && 'windows-2022' || 'windows-11-arm') || (matrix.arch == 'x64' && 'ubuntu-24.04' || 'ubuntu-24.04-arm') }}
     timeout-minutes: 75
     defaults:
       run:
@@ -41,13 +42,6 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libsecret-1-dev pkg-config libgtk-3-0t64 libnss3 libasound2t64 libgbm1 imagemagick patchelf libatomic1
-      - name: Prepare Intel Mac cross-build
-        if: inputs.platform == 'mac' && matrix.arch == 'x64'
-        run: |
-          rustup target add x86_64-apple-darwin
-          if ! /usr/bin/arch -x86_64 /usr/bin/true; then
-            sudo /usr/sbin/softwareupdate --install-rosetta --agree-to-license
-          fi
       - uses: ./.github/actions/setup-ci-deps
         with:
           install-args: --filter=@t3tools/desktop... --filter=t3... --filter=@t3tools/scripts...
