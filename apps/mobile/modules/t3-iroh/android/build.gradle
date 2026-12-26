@@ -1,0 +1,14 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'io.github.edoc3t.iroh'
+version = '1.0.0'
+
+android {
+  namespace 'expo.modules.t3iroh'
+  defaultConfig {
+    consumerProguardFiles 'consumer-rules.pro'
+  }
+}

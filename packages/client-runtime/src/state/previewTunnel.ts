@@ -38,7 +38,7 @@ export function createPreviewTunnelUrlReader<R, E>(input: {
         return mintMediaTicket(prepared).pipe(
           Effect.map((ticket) => {
             const url = new URL(
-              environmentEndpointUrl(prepared.httpBaseUrl, "/api/preview/tunnel").replace(
+              environmentEndpointUrl(ticket.transport, "/api/preview/tunnel").replace(
                 /^http/,
                 "ws",
               ),

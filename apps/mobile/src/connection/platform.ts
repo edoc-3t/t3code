@@ -18,6 +18,7 @@ import Constants from "expo-constants";
 import * as Network from "expo-network";
 import { AppState } from "react-native";
 
+import { mobileIroh } from "../fork/deviceKeys/deviceIroh";
 import { authClientMetadata } from "../lib/authClientMetadata";
 import * as Runtime from "../lib/runtime";
 import * as MobileStorage from "../persistence/mobile-storage";
@@ -29,7 +30,11 @@ import * as ConnectionStorage from "./storage";
 
 const mobileNetworkState = createMobileNetworkState({
   getNetworkState: () => Network.getNetworkStateAsync(),
-  addNetworkStateListener: (listener) => Network.addNetworkStateListener(listener),
+  addNetworkStateListener: (listener) =>
+    Network.addNetworkStateListener((state) => {
+      mobileIroh.networkChange();
+      listener(state);
+    }),
   addAppStateListener: (listener) => AppState.addEventListener("change", listener),
 });
 

@@ -15,6 +15,7 @@ import type * as HttpMethod from "effect/http/HttpMethod";
 
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import { DeviceKeyAuthorization } from "../fork/deviceKeys/DeviceKeyAuthorization.ts"; // fork: self-hosted devices
+import { environmentEndpointUrl } from "../environment/endpoint.ts";
 import type { PreparedConnection, PreparedHttpAuthorization } from "../connection/model.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
@@ -234,6 +235,8 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
   };
 
   let httpBaseUrl = input.prepared.httpBaseUrl;
+  const logicalBase = () =>
+    input.prepared.authorizer === "t3x-device" ? input.prepared.httpBaseUrl : httpBaseUrl;
   let requestInFlight = false;
   const requestUrlFor = (baseUrl: string) =>
     input.url(makeEnvironmentHttpApiUrlBuilder(baseUrl)[input.group]);
@@ -259,6 +262,7 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
             ),
           );
         authorization = current.httpAuthorization;
+        httpBaseUrl = current.httpBaseUrl;
       } else if (authorization?._tag === "Dpop") {
         const remote = input.remoteAuthorization;
         if (remote === undefined || Option.isNone(remote)) {
@@ -302,7 +306,9 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
       const headers = yield* buildEnvironmentAuthHeaders(
         authorization,
         input.method,
-        requestUrl,
+        logicalBase() === httpBaseUrl
+          ? requestUrl
+          : environmentEndpointUrl(logicalBase(), new URL(requestUrl).pathname),
         input.signer,
       );
       requestInFlight = true;
@@ -331,7 +337,7 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
           continue;
         }
         if (isHttpOriginTransportFailure(result.failure)) {
-          yield* reportHttpOriginTransportFailure(httpBaseUrl);
+          yield* reportHttpOriginTransportFailure(logicalBase());
         }
         return yield* result.failure;
       }
@@ -357,7 +363,7 @@ const executeEnvironmentRequest = Effect.fnUntraced(function* <
     Effect.timeoutOrElse({
       duration: input.timeoutMs,
       orElse: () =>
-        (requestInFlight ? reportHttpOriginTransportFailure(httpBaseUrl) : Effect.void).pipe(
+        (requestInFlight ? reportHttpOriginTransportFailure(logicalBase()) : Effect.void).pipe(
           Effect.andThen(
             Effect.fail(
               new RemoteEnvironmentAuthTimeoutError({

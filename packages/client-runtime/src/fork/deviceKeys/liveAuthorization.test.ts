@@ -27,6 +27,49 @@ const passPaths = (requests: ReadonlyArray<{ readonly url: string }>) =>
   requests.map((request) => new URL(request.url).pathname);
 
 describe("device authorization: what is checked before a pass is sent", () => {
+  it.effect(
+    "uses the local iroh stream for HTTP and WS but signs the registered HTTPS origin",
+    () =>
+      Effect.gen(function* () {
+        const rig = yield* makeRig({ view: view([computer({ irohPort: 41234 })]) });
+        const prepared = yield* rig.authorization.prepare(route());
+        expect(prepared.httpBaseUrl).toBe(COMPUTER_URL);
+        expect(new URL(prepared.socketUrl).origin).toBe("ws://127.0.0.1:41234");
+        expect(rig.requests.map((r) => new URL(r.url).origin)).toEqual(
+          Array(3).fill("http://127.0.0.1:41234"),
+        );
+        expect(rig.proofs.map((p) => new URL(p.url).origin)).toEqual(Array(3).fill(COMPUTER_URL));
+        expect((yield* rig.authorization.authorizeHttp(route())).httpBaseUrl).toBe(
+          "http://127.0.0.1:41234",
+        );
+        yield* Ref.set(rig.current, view([computer({ irohPort: 41235 })]));
+        expect((yield* rig.authorization.authorizeHttp(route())).httpBaseUrl).toBe(
+          "http://127.0.0.1:41235",
+        );
+        yield* Ref.set(rig.current, view());
+        expect((yield* rig.authorization.authorizeHttp(route())).httpBaseUrl).toBe(COMPUTER_URL);
+        expect(yield* Ref.get(rig.signed)).toHaveLength(1);
+      }),
+  );
+
+  it.effect("falls back to the old tunnel on a lost transport but never bypasses a refusal", () =>
+    Effect.gen(function* () {
+      const directory = view([computer({ irohPort: 41234 })]);
+      const rig = yield* makeRig({ view: directory, failLoopback: true });
+      const prepared = yield* rig.authorization.prepare(route());
+      expect(new URL(prepared.socketUrl).protocol).toBe("wss:");
+      expect(rig.passRequests().map((r) => new URL(r.url).origin)).toEqual([COMPUTER_URL]);
+      const denied = yield* makeRig({
+        view: directory,
+        passReplies: [rejectedPass("device_hidden")],
+      });
+      expect((yield* denied.authorization.prepare(route()).pipe(Effect.flip))._tag).toBe(
+        "ConnectionBlockedError",
+      );
+      expect(denied.requests.some((r) => new URL(r.url).origin === COMPUTER_URL)).toBe(false);
+    }),
+  );
+
   it.effect("asks the registry's list, then the computer's well-known, then sends the pass", () =>
     Effect.gen(function* () {
       const rig = yield* makeRig();

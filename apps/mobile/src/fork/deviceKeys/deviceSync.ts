@@ -8,6 +8,7 @@ import type { DeviceDirectoryView } from "@t3tools/client-runtime/fork/deviceKey
 import { readInvite } from "@t3tools/client-runtime/fork/deviceKeys/inviteReading";
 
 import { createDeviceKey, deleteDeviceKey, readDeviceKey, type SecretStore } from "./deviceKey";
+import type { createMobileIroh, IrohPath } from "./deviceIroh";
 import {
   RegistryError,
   fetchRegistryInfo,
@@ -41,6 +42,7 @@ export type DeviceSyncState =
       readonly _tag: "joined";
       readonly membership: Membership;
       readonly devices: ReadonlyArray<RegistryDevice>;
+      readonly irohPaths?: ReadonlyMap<string, IrohPath> | undefined;
       readonly rev: number | null;
       /** Epoch seconds of the last answer from the registry. */
       readonly fetchedAt: number | null;
@@ -81,6 +83,7 @@ export type JoinResult =
 export interface DeviceSyncDeps {
   readonly store: SecretStore;
   readonly registry: RegistryEnvironment;
+  readonly iroh?: ReturnType<typeof createMobileIroh>;
   /** Hands the computers to the connection stack; null removes everything it saved. */
   readonly applyView: (view: DeviceDirectoryView | null) => Promise<void>;
 }
@@ -109,19 +112,24 @@ const sameMembership = (value: unknown): Membership | null => {
 export const viewOfDevices = (
   membership: Pick<Membership, "origin" | "registryId">,
   devices: ReadonlyArray<RegistryDevice>,
+  iroh?: DeviceSyncDeps["iroh"],
 ): DeviceDirectoryView => ({
   pin: { origin: membership.origin, registryId: membership.registryId },
   recordsEnvironmentIds: true,
   computers: devices
     .filter((device) => device.kind === "computer")
-    .map((device) => ({
-      deviceId: device.id,
-      name: device.name,
-      url: device.url ?? null,
-      environmentId: device.environmentId ?? null,
-      self: false,
-      ...(device.online === undefined ? {} : { online: device.online }),
-    })),
+    .map((device) => {
+      const irohPort = device.irohEndpointId ? iroh?.port(device.irohEndpointId) : undefined;
+      return {
+        deviceId: device.id,
+        name: device.name,
+        url: device.url ?? null,
+        environmentId: device.environmentId ?? null,
+        self: false,
+        ...(device.online === undefined ? {} : { online: device.online }),
+        ...(irohPort === undefined ? {} : { irohPort }),
+      };
+    }),
 });
 
 const failureOfRegistry = (error: unknown): JoinFailure => {
@@ -180,7 +188,7 @@ export function createDeviceSync(deps: DeviceSyncDeps) {
     lastAttemptMs = Number.NEGATIVE_INFINITY;
     set({ _tag: "loading" });
     try {
-      await deps.applyView(null);
+      await Promise.all([deps.applyView(null), deps.iroh?.forget(deps.store)]);
       await deps.store.deleteItemAsync(MEMBERSHIP_ITEM);
       await deleteDeviceKey(deps.store);
       set({ _tag: "not-joined", removed });
@@ -233,11 +241,12 @@ export function createDeviceSync(deps: DeviceSyncDeps) {
     lastAttemptMs = nowMs();
     const { membership } = current;
     try {
-      const body = await listRegistryDevices(deps.registry, {
+      const target = {
         origin: membership.origin,
         registryId: membership.registryId,
         key,
-      });
+      };
+      const body = await listRegistryDevices(deps.registry, target);
       const now = deps.registry.nowSeconds();
       // The answer is for the membership that asked: a leave or a new join in between wins.
       if (state._tag !== "joined" || state.membership !== membership) return;
@@ -246,21 +255,24 @@ export function createDeviceSync(deps: DeviceSyncDeps) {
         await forget(true);
         return;
       }
+      const paths = await deps.iroh?.sync(deps, target, body);
+      if (state._tag !== "joined" || state.membership !== membership) return;
       set({
         ...state,
+        irohPaths: paths || undefined,
         devices: body.devices,
         rev: body.rev,
         fetchedAt: now,
         unreachable: false,
       });
-      await deps.applyView(viewOfDevices(membership, body.devices));
+      await deps.applyView(viewOfDevices(membership, body.devices, deps.iroh));
     } catch (error) {
       if (state._tag !== "joined" || state.membership !== membership) return;
       if (error instanceof RegistryError && error.code === "device_unknown") {
         await forget(true);
         return;
       }
-      set({ ...state, unreachable: true });
+      set({ ...state, irohPaths: undefined, unreachable: true });
     }
   };
 
@@ -386,7 +398,7 @@ export function createDeviceSync(deps: DeviceSyncDeps) {
       const current = joined();
       return current === null || current.fetchedAt === null
         ? null
-        : viewOfDevices(current.membership, current.devices);
+        : viewOfDevices(current.membership, current.devices, deps.iroh);
     },
 
     /** A pass for one computer, signed with this phone's key. Null when there is no usable key. */

@@ -442,7 +442,11 @@ function DeviceItem({
           )}
         />
       )}
-      {device.kind === "computer" && !device.self && device.online !== undefined ? (
+      {device.irohPath ? (
+        <Badge variant="success" size="sm">
+          {`${device.irohPath.kind === "direct" ? "P2P" : "Relay"} ${device.irohPath.rttMs} ms`}
+        </Badge>
+      ) : device.kind === "computer" && !device.self && device.online !== undefined ? (
         <Badge variant={device.online ? "success" : "outline"} size="sm">
           {device.online ? t(msg("Online")) : t(msg("Offline"))}
         </Badge>

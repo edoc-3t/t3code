@@ -23,7 +23,7 @@ import {
   DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS,
   type ConnectionAttemptError,
 } from "../../connection/model.ts";
-import { fetchRemoteEnvironmentDescriptor } from "../../environment/descriptor.ts";
+import { probeDevice } from "./iroh.ts";
 import { environmentEndpointUrl } from "../../environment/endpoint.ts";
 import {
   RemoteEnvironmentAuthFetchError,
@@ -37,7 +37,12 @@ import {
   type DeviceKeyAuthorizationShape,
   type DeviceRoute,
 } from "./DeviceKeyAuthorization.ts";
-import { judgeRoute, verdictError, type DeviceDirectoryView } from "./discovery.ts";
+import {
+  checkComputerUrl,
+  judgeRoute,
+  verdictError,
+  type DeviceDirectoryView,
+} from "./discovery.ts";
 
 /** About 75 seconds in all: the other computer may not have synced this device yet. */
 export const DEVICE_UNKNOWN_RETRY_DELAYS_MS = [1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 14_000];
@@ -160,7 +165,7 @@ export const makeDeviceKeyAuthorization = (
   const { signer, httpClient, source, index } = deps;
   const delays = deps.retryDelaysMs ?? DEVICE_UNKNOWN_RETRY_DELAYS_MS;
   const sessions = new Map<string, Session>();
-  const routes = new Map<string, DeviceRoute>();
+  const routes = new Map<string, DeviceRoute & { transport: string }>();
   const locks = new Map<string, Semaphore.Semaphore>();
 
   const lockFor = Effect.fn("deviceKeys.lockFor")(function* (environmentId: string) {
@@ -202,19 +207,24 @@ export const makeDeviceKeyAuthorization = (
       expectedEnvironmentId: input.expectedEnvironmentId,
     });
     if (verdict._tag !== "ok") return yield* verdictError(verdict);
-    const descriptor = yield* fetchRemoteEnvironmentDescriptor({
-      httpBaseUrl: input.httpBaseUrl,
-    }).pipe(Effect.mapError(mapFetch), Effect.provideService(HttpClient.HttpClient, httpClient));
+    // Learned LAN and tailnet routes keep their own origins. Only the registry URL
+    // corresponds to the HTTPS origin restored by the remote TunnelListener.
+    const listed = computer.url && checkComputerUrl(view.pin, computer.url);
+    const { descriptor, transport } = yield* probeDevice(
+      input.httpBaseUrl,
+      listed && listed === new URL(input.httpBaseUrl).origin ? computer.irohPort : undefined,
+    ).pipe(Effect.mapError(mapFetch), Effect.provideService(HttpClient.HttpClient, httpClient));
     if (descriptor.environmentId !== input.expectedEnvironmentId) {
       return yield* environmentMismatchError({
         expected: input.expectedEnvironmentId as typeof descriptor.environmentId,
         actual: descriptor.environmentId,
       });
     }
-    return { computer, descriptor };
+    return { descriptor, transport };
   });
 
   const exchangeOnce = Effect.fn("deviceKeys.exchangePass")(function* (input: {
+    readonly transport: string;
     readonly expectedEnvironmentId: string;
     readonly httpBaseUrl: string;
     readonly thumbprint: string;
@@ -232,7 +242,9 @@ export const makeDeviceKeyAuthorization = (
           deviceConnectionBlocked("Could not sign the request to that computer."),
         ),
       );
-    const request = HttpClientRequest.post(url).pipe(
+    const request = HttpClientRequest.post(
+      environmentEndpointUrl(input.transport, T3X_DEVICE_TOKEN_PATH),
+    ).pipe(
       HttpClientRequest.setHeaders({ dpop: proof, accept: "application/json" }),
       HttpClientRequest.bodyUrlParams({ grant_type: T3X_DEVICE_GRANT_TYPE, assertion }),
     );
@@ -320,7 +332,7 @@ export const makeDeviceKeyAuthorization = (
   );
 
   const sessionFor = Effect.fn("deviceKeys.session")(function* (
-    route: Pick<DeviceRoute, "expectedEnvironmentId" | "httpBaseUrl">,
+    route: Pick<DeviceRoute, "expectedEnvironmentId" | "httpBaseUrl"> & { transport: string },
     rejectedAccessToken?: string,
   ) {
     const lock = yield* lockFor(route.expectedEnvironmentId);
@@ -346,17 +358,25 @@ export const makeDeviceKeyAuthorization = (
 
   const prepare: DeviceKeyAuthorizationShape["prepare"] = Effect.fn("deviceKeys.prepare")(
     function* (input) {
-      const { descriptor } = yield* resolveRoute(input);
+      const { descriptor, transport } = yield* resolveRoute(input);
+      const route = { ...input, transport };
       const metadata = input.clientMetadata ?? deps.clientMetadata?.();
-      routes.set(input.expectedEnvironmentId, input);
       const open = (session: Session) =>
         resolveRemoteDpopWebSocketConnectionUrl({
-          wsBaseUrl: input.wsBaseUrl,
-          httpBaseUrl: input.httpBaseUrl,
+          wsBaseUrl:
+            transport === input.httpBaseUrl ? input.wsBaseUrl : transport.replace(/^http:/, "ws:"),
+          httpBaseUrl: transport,
           accessToken: session.accessToken,
           createProof: (proof) =>
             signer
-              .createProof(proof)
+              .createProof(
+                transport === input.httpBaseUrl
+                  ? proof
+                  : {
+                      ...proof,
+                      url: environmentEndpointUrl(input.httpBaseUrl, new URL(proof.url).pathname),
+                    },
+              )
               .pipe(
                 Effect.mapError(() =>
                   deviceConnectionBlocked("Could not sign the connection request."),
@@ -370,17 +390,18 @@ export const makeDeviceKeyAuthorization = (
             error._tag === "ConnectionBlockedError" ? error : mapFetch(error),
           ),
         );
-      let session = yield* sessionFor(input);
+      let session = yield* sessionFor(route);
       let socketUrl = yield* open(session).pipe(Effect.result);
       if (socketUrl._tag === "Failure") {
         // A session the computer no longer honours is dropped; one fresh pass is tried.
         const failure = socketUrl.failure;
         if (failure._tag === "ConnectionTransientError") return yield* failure;
         sessions.delete(input.expectedEnvironmentId);
-        session = yield* sessionFor(input, session.accessToken);
+        session = yield* sessionFor(route, session.accessToken);
         socketUrl = yield* open(session).pipe(Effect.result);
         if (socketUrl._tag === "Failure") return yield* socketUrl.failure;
       }
+      routes.set(input.expectedEnvironmentId, route);
       return {
         environmentId: descriptor.environmentId,
         label: descriptor.label,
@@ -399,12 +420,30 @@ export const makeDeviceKeyAuthorization = (
   const authorizeHttp: DeviceKeyAuthorizationShape["authorizeHttp"] = Effect.fn(
     "deviceKeys.authorizeHttp",
   )(function* (input) {
-    if (!sessions.has(input.expectedEnvironmentId)) yield* resolveRoute(input);
-    const session = yield* sessionFor(input, input.rejectedAccessToken);
+    const route = routes.get(input.expectedEnvironmentId);
+    let transport = route?.httpBaseUrl === input.httpBaseUrl ? route.transport : undefined;
+    if (transport !== undefined && transport !== input.httpBaseUrl) {
+      const view = yield* source.directory;
+      const deviceId = index.get(input.expectedEnvironmentId);
+      const peer = view.computers.find((item) => item.deviceId === deviceId && !item.self);
+      if (
+        !peer?.irohPort ||
+        transport !== `http://127.0.0.1:${peer.irohPort}` ||
+        !peer.url ||
+        checkComputerUrl(view.pin, peer.url) !== new URL(input.httpBaseUrl).origin ||
+        (view.recordsEnvironmentIds && peer.environmentId !== input.expectedEnvironmentId)
+      )
+        transport = undefined;
+    }
+    if (transport === undefined) {
+      transport = (yield* resolveRoute(input)).transport;
+      if (route?.httpBaseUrl === input.httpBaseUrl) route.transport = transport;
+    }
+    const session = yield* sessionFor({ ...input, transport }, input.rejectedAccessToken);
     return {
       environmentId: input.expectedEnvironmentId as AuthorizedRemoteEnvironment["environmentId"],
       label: "",
-      httpBaseUrl: input.httpBaseUrl,
+      httpBaseUrl: transport,
       httpAuthorization: {
         _tag: "Dpop" as const,
         accessToken: session.accessToken,
@@ -426,7 +465,10 @@ export const makeDeviceKeyAuthorization = (
         return yield* deviceConnectionBlocked("That computer is no longer part of your server.");
       }
       const renewed = yield* resolveRoute(route).pipe(
-        Effect.andThen(sessionFor(route)),
+        Effect.flatMap(({ transport }) => {
+          if (routes.get(input.expectedEnvironmentId) === route) route.transport = transport;
+          return sessionFor({ ...route, transport });
+        }),
         Effect.map((session) => session.expiresAtEpochMs),
         // A blip retries until expiry; a refusal ends the loop.
         Effect.catchTags({ ConnectionTransientError: () => Effect.succeed(expiresAtEpochMs) }),

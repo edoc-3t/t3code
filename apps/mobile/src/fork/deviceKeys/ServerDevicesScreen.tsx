@@ -252,7 +252,11 @@ function JoinedServer({
                 ? m(msg`${{ name: device.name }} (this phone)`)
                 : device.name
             }
-            description={describeDevice(m, device, { waiting: waiting.has(device.id), nowMs })}
+            description={describeDevice(m, device, {
+              waiting: waiting.has(device.id),
+              nowMs,
+              path: device.irohEndpointId ? state.irohPaths?.get(device.irohEndpointId) : undefined,
+            })}
           />
         ))}
       </SettingsSection>

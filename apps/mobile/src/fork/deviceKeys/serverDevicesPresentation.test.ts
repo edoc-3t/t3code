@@ -98,6 +98,16 @@ describe("a device's second line", () => {
 
   it.each([
     [device({ online: true }), options, "Computer · online"],
+    [
+      device({ online: false }),
+      { ...options, path: { kind: "direct", rttMs: 7 } as const },
+      "Computer · online · P2P 7 ms",
+    ],
+    [
+      device({ online: true }),
+      { ...options, path: { kind: "relay", rttMs: 84 } as const },
+      "Computer · online · Relay 84 ms",
+    ],
     [device({}), options, "Computer · seen 2h"],
     [device({ kind: "phone" }), options, "Phone · seen 2h"],
     // Waiting for the other computer is not a failure and is not shown as one.

@@ -275,6 +275,21 @@ describe("Your server settings, not joined", () => {
 });
 
 describe("Your server settings, joined", () => {
+  it("shows a measured native path without treating an available port as an active connection", async () => {
+    using _bridge = setup({
+      devices: [
+        device({ id: "direct", name: "Home", irohPath: { kind: "direct", rttMs: 3 } }),
+        device({ id: "relay", name: "Office", irohPath: { kind: "relay", rttMs: 81 } }),
+        device({ id: "available", name: "Laptop", irohPort: 43434, online: true }),
+      ],
+    });
+    await using screen = await render(ui(_bridge.registry), { router: false });
+    await expect.element(page.getByText("P2P 3 ms")).toBeVisible();
+    await expect.element(page.getByText("Relay 81 ms")).toBeVisible();
+    await expect.element(page.getByText("Online", { exact: true })).toBeVisible();
+    expect(screen.container.textContent).not.toContain("43434");
+  });
+
   it("lists the devices and removes one after a confirmation", async () => {
     using _bridge = setup();
     mocks.remove.mockResolvedValue(

@@ -39,3 +39,5 @@ yarn-error.*
 # generated native folders
 /ios
 /android
+/modules/t3-iroh/android/src/main/jniLibs/
+/modules/t3-iroh/ios/EdocIroh.xcframework/

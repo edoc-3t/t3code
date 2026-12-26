@@ -4,6 +4,7 @@ import type { MessageResolver } from "../../i18n/messages";
 import { readInvite } from "@t3tools/client-runtime/fork/deviceKeys/inviteReading";
 
 import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
+import type { IrohPath } from "./deviceIroh";
 import type { DeviceSyncState, JoinFailure, RenameFailure } from "./deviceSync";
 
 export function describeJoinFailure(m: MessageResolver, failure: JoinFailure): string {
@@ -97,10 +98,18 @@ export function serverNotice(
 export function describeDevice(
   m: MessageResolver,
   device: RegistryDevice,
-  options: { readonly waiting: boolean; readonly nowMs: number },
+  options: {
+    readonly waiting: boolean;
+    readonly nowMs: number;
+    readonly path?: IrohPath | undefined;
+  },
 ): string {
   if (options.waiting) return m(msg("Waiting for that computer to confirm…"));
-  if (device.kind === "computer" && device.online === true) return m(msg("Computer · online"));
+  const { path } = options;
+  if (device.kind === "computer" && (path || device.online === true)) {
+    const label = m(msg("Computer · online"));
+    return path ? `${label} · ${path.kind === "direct" ? "P2P" : "Relay"} ${path.rttMs} ms` : label;
+  }
   const time = formatCompactRelativeTime(
     new Date(device.lastSeenAt * 1000).toISOString(),
     m,

@@ -29,16 +29,28 @@ export const mintMediaTicket = Effect.fn("clientRuntime.state.mintMediaTicket")(
   const remoteAuthorization = yield* Effect.serviceOption(
     RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
   );
-  // Each attempt signs its own URL, so the bare-path fallback carries a matching DPoP proof.
-  return yield* issueWebSocketTicketWithFallback("media", (use) =>
+  // Keep the stream on the transport that actually issued the ticket. The HTTP layer signs
+  // the registered HTTPS origin even when it sends the request over a local iroh listener.
+  let transport = prepared.httpBaseUrl;
+  const ticket = yield* issueWebSocketTicketWithFallback("media", (use) =>
     executeAuthenticatedEnvironmentHttpRequest({
       prepared,
       signer,
       remoteAuthorization,
       group: "auth",
       method: "POST",
-      url: (urls) =>
-        use === undefined ? urls.webSocketTicket() : urls.webSocketTicketFor({ params: { use } }),
+      url: (urls) => {
+        const url =
+          use === undefined ? urls.webSocketTicket() : urls.webSocketTicketFor({ params: { use } });
+        if (prepared.authorizer === "t3x-device") {
+          const target = new URL(url);
+          transport =
+            target.protocol === "http:" && target.hostname === "127.0.0.1"
+              ? target.origin
+              : prepared.httpBaseUrl;
+        }
+        return url;
+      },
       timeoutMs: TICKET_TIMEOUT_MS,
       request: ({ client, headers }) =>
         use === undefined
@@ -46,6 +58,7 @@ export const mintMediaTicket = Effect.fn("clientRuntime.state.mintMediaTicket")(
           : client.webSocketTicketFor({ headers, params: { use } }),
     }),
   );
+  return { ...ticket, transport };
 });
 
 export const resolveDeviceHubAccess = Effect.fn("clientRuntime.state.resolveDeviceHubAccess")(
@@ -53,12 +66,16 @@ export const resolveDeviceHubAccess = Effect.fn("clientRuntime.state.resolveDevi
     readonly prepared: PreparedConnection;
     readonly hubBasePath: string;
   }): Effect.fn.Return<DeviceHubAccess, RemoteEnvironmentRequestError, HttpClient.HttpClient> {
-    const httpBase = environmentEndpointUrl(input.prepared.httpBaseUrl, input.hubBasePath);
+    const ticket =
+      input.prepared.httpAuthorization === null ? null : yield* mintMediaTicket(input.prepared);
+    const httpBase = environmentEndpointUrl(
+      ticket?.transport ?? input.prepared.httpBaseUrl,
+      input.hubBasePath,
+    );
     const wsBase = httpBase.replace(/^http/, "ws");
-    if (input.prepared.httpAuthorization === null) {
+    if (ticket === null) {
       return { httpBase, wsBase, query: {}, credentials: true };
     }
-    const ticket = yield* mintMediaTicket(input.prepared);
     return {
       httpBase,
       wsBase,

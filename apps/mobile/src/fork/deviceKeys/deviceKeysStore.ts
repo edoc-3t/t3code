@@ -12,6 +12,7 @@ import { useSyncExternalStore } from "react";
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { appAtomRegistry } from "../../state/atom-registry";
 import type { SecretStore } from "./deviceKey";
+import { mobileIroh } from "./deviceIroh";
 import { createDeviceSync, type DeviceSyncState } from "./deviceSync";
 
 const reconcile = createRuntimeCommand(connectionAtomRuntime, {
@@ -32,6 +33,7 @@ const deviceSecretStore: SecretStore = {
 
 export const deviceSync = createDeviceSync({
   store: deviceSecretStore,
+  iroh: mobileIroh,
   registry: {
     // expo/fetch, not the global one: React Native's follows redirects whatever `redirect` says, and
     // a redirected request would carry the signed proof or the invite to another host. expo/fetch

@@ -19,6 +19,8 @@ export interface DeviceComputer {
   readonly environmentId: string | null;
   readonly self: boolean;
   readonly online?: boolean;
+  /** A private loopback listener owned by the native client. Never part of the saved profile. */
+  readonly irohPort?: number;
 }
 
 export interface DeviceDirectoryView {

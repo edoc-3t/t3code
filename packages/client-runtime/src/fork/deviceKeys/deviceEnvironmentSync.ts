@@ -18,7 +18,7 @@ import {
 import * as ConnectionCredentialStore from "../../connection/credentialStore.ts";
 import { BearerConnectionTarget } from "../../connection/model.ts";
 import * as EnvironmentRegistry from "../../connection/registry.ts";
-import { fetchRemoteEnvironmentDescriptor } from "../../environment/descriptor.ts";
+import { probeDevice } from "./iroh.ts";
 import {
   DeviceKeyAuthorization,
   deviceConnectionId,
@@ -64,8 +64,8 @@ export const reconcileDeviceEnvironments = Effect.fn("deviceKeys.reconcileEnviro
       environmentId =
         known?.url === url
           ? known.environmentId
-          : yield* fetchRemoteEnvironmentDescriptor({ httpBaseUrl: url }).pipe(
-              Effect.map((descriptor) => descriptor.environmentId as string),
+          : yield* probeDevice(url, computer.irohPort).pipe(
+              Effect.map(({ descriptor }) => descriptor.environmentId as string),
               Effect.provideService(HttpClient.HttpClient, httpClient),
               Effect.orElseSucceed(() => null),
             );

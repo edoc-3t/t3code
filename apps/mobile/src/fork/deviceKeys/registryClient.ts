@@ -74,6 +74,7 @@ async function send(
     readonly origin: string;
     readonly method: "GET" | "POST" | "PATCH";
     readonly path: string;
+    readonly timeoutMs?: number;
     readonly body?: unknown;
     readonly proof?:
       | { readonly kid: string; readonly privateKey: Uint8Array }
@@ -101,7 +102,7 @@ async function send(
   }
   if (bodyBytes !== undefined) headers["content-type"] = "application/json";
   const abort = new AbortController();
-  const timer = setTimeout(() => abort.abort(), REQUEST_TIMEOUT_MS);
+  const timer = setTimeout(() => abort.abort(), input.timeoutMs ?? REQUEST_TIMEOUT_MS);
   const requested = `${origin}${input.path}`;
   let response: Awaited<ReturnType<RegistryFetch>>;
   let text: string;
@@ -199,6 +200,31 @@ export async function listRegistryDevices(
   // Another registry answering at this address is discarded, not believed (design Q11, pinning).
   if (body.registryId !== target.registryId) throw protocol(undefined, "registry_mismatch");
   return body;
+}
+
+export async function registerIrohEndpoint(
+  env: RegistryEnvironment,
+  target: RegistryTarget,
+  endpointId: string,
+): Promise<void> {
+  const { status, json } = await send(env, {
+    origin: target.origin,
+    method: "POST",
+    path: "/v1/iroh",
+    proof: { kid: target.key.id, privateKey: target.key.privateKey },
+    body: { endpointId },
+    // Registration is optional. Keep the existing HTTPS route responsive if it stalls.
+    timeoutMs: 3_000,
+  });
+  if (
+    status !== 200 ||
+    typeof json !== "object" ||
+    json === null ||
+    !("ok" in json) ||
+    json.ok !== true
+  ) {
+    throw protocol(status);
+  }
 }
 
 /** A phone may only rename itself; the registry refuses it for any other device. */

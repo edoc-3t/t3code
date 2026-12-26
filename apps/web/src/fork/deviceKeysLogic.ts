@@ -414,6 +414,7 @@ export function snapshotToView(snapshot: DevicesSnapshot): DeviceDirectoryView |
         url: device.url ?? null,
         environmentId: null,
         self: device.self,
+        ...(device.irohPort === undefined ? {} : { irohPort: device.irohPort }),
         ...(device.online === undefined ? {} : { online: device.online }),
       })),
   };

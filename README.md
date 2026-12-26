@@ -2,15 +2,18 @@
 
 [自建部署与设备加入](infra/self-host/README.md) · [Device architecture](docs/internals/self-hosted-devices.md) · [Source builds](CONTRIBUTING.md)
 
-This fork runs the device directory and reverse tunnel on a server you control.
-The default stack consists of Caddy and a Node.js registry. There is no hosted
-account requirement, bundled tunnel binary or default analytics collector. Use
+This fork runs the device directory, reverse tunnel and iroh relay on a server you control.
+New installations include Caddy, a Node.js registry and iroh-relay. Native clients try
+direct QUIC and can use the private relay. The existing HTTPS tunnel remains available
+to browsers, older clients and native clients without a working iroh path.
+There is no hosted account requirement or default analytics collector. Use
 clients built from this fork. Upstream app-store binaries do not support these invitations.
 
 For a local source build use Node 26.15.1 and pnpm 12.26.0.
 
 ```sh
 pnpm install --frozen-lockfile
+cargo build --locked --manifest-path native/iroh/Cargo.toml --bin edoc-iroh
 pnpm run dev:desktop --no-seed
 ```
 

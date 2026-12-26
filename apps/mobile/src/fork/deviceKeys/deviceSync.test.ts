@@ -6,6 +6,7 @@ import { verifyRequestProof } from "@t3tools/shared/forkDeviceKeys/proof";
 import { describe, expect, it } from "vite-plus/test";
 
 import { DEVICE_KEY_ITEM, type SecretStore } from "./deviceKey";
+import { createMobileIroh } from "./deviceIroh";
 import {
   MEMBERSHIP_ITEM,
   REFRESH_INTERVAL_MS,
@@ -59,6 +60,7 @@ function fakeRegistry(options: { registryId?: string } = {}) {
     joinedAs: undefined as string | undefined,
     proofsChecked: 0,
     unreachable: false,
+    iroh: undefined as { relayUrl: string; quicPort?: number } | undefined,
     // Computers that hide from the asking phone: left out of `devices`, listed by identity only.
     hidden: new Set<string>(),
   };
@@ -152,6 +154,14 @@ function fakeRegistry(options: { registryId?: string } = {}) {
       rev += 1;
       return json(200, { id: targetId, name });
     }
+    if (path === "/v1/iroh" && method === "POST" && state.iroh) {
+      const caller = callerOf();
+      if (!caller) return json(401, { error: "device_unknown" });
+      check(caller.jwk);
+      const { endpointId } = JSON.parse(new TextDecoder().decode(body));
+      devices.set(caller.id, { ...caller, irohEndpointId: endpointId });
+      return json(200, { ok: true });
+    }
     if (path === "/v1/devices") {
       const caller = callerOf();
       if (caller === undefined) return json(401, { error: "device_unknown" });
@@ -165,6 +175,7 @@ function fakeRegistry(options: { registryId?: string } = {}) {
         registryId: options.registryId ?? REGISTRY_ID,
         rev,
         devices: all.filter((d) => !state.hidden.has(d.id)),
+        iroh: state.iroh,
         ...(hiddenPeers.length === 0 ? {} : { hiddenPeers }),
       });
     }
@@ -196,12 +207,17 @@ const invite = (
     expiresAt: START + (overrides.ttl ?? 900),
   });
 
-function setup(registryOptions: { registryId?: string } = {}, stored: Record<string, string> = {}) {
+function setup(
+  registryOptions: { registryId?: string } = {},
+  stored: Record<string, string> = {},
+  iroh?: ReturnType<typeof createMobileIroh>,
+) {
   const registry = fakeRegistry(registryOptions);
   const storage = memoryStore(stored);
   const views: Array<unknown> = [];
   let counter = 0;
   const sync = createDeviceSync({
+    ...(iroh && { iroh }),
     store: storage.store,
     registry: {
       fetch: registry.fetch,
@@ -217,6 +233,124 @@ const joinedState = (state: DeviceSyncState) => {
   if (state._tag !== "joined") throw new Error(`expected joined, was ${state._tag}`);
   return state;
 };
+
+describe("native routes on a joined phone", () => {
+  const computerId = "a".repeat(64);
+  const phoneId = "b".repeat(64);
+
+  function phone(available = true) {
+    const calls: Array<{ op: string; secret?: string }> = [];
+    const native = {
+      paths: undefined as Record<string, unknown> | undefined,
+      async request(input: string) {
+        const call = JSON.parse(input);
+        calls.push(call);
+        if (call.op === "id") return JSON.stringify({ id: phoneId });
+        if (call.op === "sync")
+          return JSON.stringify({ ports: { [computerId]: 43120 }, paths: native.paths });
+        return JSON.stringify({ ok: true });
+      },
+    };
+    const iroh = createMobileIroh(async () => (available ? native : null));
+    const result = setup({}, {}, iroh);
+    result.registry.state.iroh = { relayUrl: ORIGIN, quicPort: 7842 };
+    result.registry.devices.set(mac.id, { ...mac, irohEndpointId: computerId });
+    return { ...result, calls, iroh, native };
+  }
+
+  it("reports only active paths for listed computers and clears the sample on the next refresh", async () => {
+    const { sync, registry, native } = phone();
+    await sync.load();
+    await sync.join(invite(), "Phone");
+    expect(joinedState(sync.state()).irohPaths).toBeUndefined();
+    const sample = { kind: "direct", rttMs: 7 };
+    native.paths = { [computerId]: sample, [phoneId]: sample };
+    await sync.refresh({ force: true });
+    expect(joinedState(sync.state()).irohPaths).toEqual(new Map([[computerId, sample]]));
+    native.paths = { [computerId]: { kind: "relay", rttMs: -1 } };
+    await sync.refresh({ force: true });
+    expect(joinedState(sync.state()).irohPaths).toBeUndefined();
+    expect(sync.currentView()?.computers[0]?.irohPort).toBe(43120);
+    native.paths = { [computerId]: sample };
+    await sync.refresh({ force: true });
+    registry.state.unreachable = true;
+    await sync.refresh({ force: true });
+    expect(joinedState(sync.state()).irohPaths).toBeUndefined();
+  });
+
+  it("registers just the public ID with a signed request, then renews only visible computers", async () => {
+    const { sync, storage, registry, calls, iroh, views } = phone();
+    await sync.load();
+    await sync.join(invite(), "Phone");
+    const secret = calls[0]?.secret;
+    expect(secret).toMatch(/^[0-9a-f]{64}$/);
+    expect([...storage.items.values()]).toContain(secret);
+    const post = registry.requests.at(-1)!;
+    expect(post.url).toBe(ORIGIN + "/v1/iroh");
+    expect(JSON.parse(new TextDecoder().decode(post.body))).toEqual({ endpointId: phoneId });
+    expect(registry.state.proofsChecked).toBe(3);
+    expect(calls).toEqual([
+      { op: "id", secret },
+      { op: "sync", secret, relayUrl: ORIGIN, quicPort: 7842, peers: [computerId] },
+    ]);
+    expect(views[0]).toMatchObject({ computers: [{ irohPort: 43120, url: mac.url }] });
+    expect(sync.currentView()?.computers[0]?.irohPort).toBe(43120);
+    registry.state.now += 180;
+    expect(sync.currentView()?.computers[0]?.irohPort).toBeUndefined();
+    iroh.networkChange();
+    await sync.refresh({ force: true });
+    expect(calls.slice(2).map((c) => c.op)).toEqual(["networkChange", "sync"]);
+    expect(sync.currentView()?.computers[0]?.irohPort).toBe(43120);
+    registry.state.hidden.add(mac.id);
+    await sync.refresh({ force: true });
+    expect(calls.at(-1)).toEqual({ op: "stop" });
+    expect(iroh.port(computerId)).toBeUndefined();
+    registry.state.hidden.clear();
+    await sync.refresh({ force: true });
+    expect(calls.at(-1)?.secret).toBe(secret);
+    await sync.leave();
+    expect(storage.items.size).toBe(0);
+    expect(calls.at(-1)).toEqual({ op: "stop" });
+  });
+
+  it.each(["old native", "old registry", "different relay", "registration refused"])(
+    "keeps the HTTPS route and opens no listeners with %s",
+    async (scenario) => {
+      const { sync, registry, calls } = phone(scenario !== "old native");
+      if (scenario === "old registry") registry.state.iroh = undefined;
+      if (scenario === "different relay")
+        registry.state.iroh = { relayUrl: "https://elsewhere.example" };
+      if (scenario === "registration refused") {
+        registry.state.reply.set("/v1/iroh", () => Response.json({ ok: false }));
+      }
+      await sync.load();
+      await sync.join(invite(), "Phone");
+      expect(joinedState(sync.state()).unreachable).toBe(false);
+      expect(sync.currentView()?.computers[0]?.url).toBe(mac.url);
+      expect(sync.currentView()?.computers[0]?.irohPort).toBeUndefined();
+      expect(calls.map((c) => c.op)).toEqual(scenario === "registration refused" ? ["id"] : []);
+    },
+  );
+
+  it("cannot open a listener from a late registration after leaving", async () => {
+    const { sync, registry, calls, storage } = phone();
+    const started = Promise.withResolvers<void>();
+    const reply = Promise.withResolvers<Response>();
+    registry.state.reply.set("/v1/iroh", () => {
+      started.resolve();
+      return reply.promise;
+    });
+    await sync.load();
+    const joining = sync.join(invite(), "Phone");
+    await started.promise;
+    await sync.leave();
+    reply.resolve(Response.json({ ok: true }));
+    await joining;
+    expect(sync.state()._tag).toBe("not-joined");
+    expect(storage.items.size).toBe(0);
+    expect(calls.map((c) => c.op)).toEqual(["id"]);
+  });
+});
 
 describe("joining a server from the phone", () => {
   it.each([

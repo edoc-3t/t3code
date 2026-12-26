@@ -4,6 +4,36 @@ This fork adapts the device registry and per-device authorization from
 [T3 Extend](https://github.com/SimpleEve/t3-extend/tree/9ec1578dc7e304f628637648b664385201c3b80d).
 See [deployment and enrollment](../../infra/self-host/README.md).
 
+## Native connections
+
+Each member signs its independent iroh endpoint ID into the registry. The endpoint
+uses the registry origin for its only relay and has no public address lookup. A fresh
+directory grants a 180-second lease. The host accepts only approved endpoints, and
+terminates active streams on withdrawal. A native connection still needs the same
+device grant and DPoP proofs as the HTTPS tunnel. The relay's admission check applies
+to new relay connections. It cannot close an already direct path.
+
+One local TCP listener per peer carries HTTP and WebSocket streams. The saved origin
+and proof URLs remain the registered HTTPS origin. The remote endpoint only connects
+to the host's dedicated tunnel listener. A transport failure during the descriptor
+probe selects the existing HTTPS route. Refusals and identity mismatches stop the
+attempt. Mutating requests are never replayed to switch paths.
+
+Desktop packages include `iroh/edoc-iroh`. For a standalone host, build
+`native/iroh` with Cargo and set `EDOC3T_IROH_PATH` to the absolute binary path.
+Expo prebuild builds the same crate for Android and iOS. Install stable Rust and
+the corresponding targets before prebuild. Set `ANDROID_NDK_HOME` for Android.
+
+```sh
+rustup target add aarch64-linux-android x86_64-linux-android
+# On macOS with Xcode
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
+```
+
+For a clean mobile development checkout without Rust, `EDOC3T_SKIP_IROH=1`
+skips native builds and the client uses the built-in tunnel. The Nitro client
+does not yet implement self-hosted device enrollment.
+
 ## Built-in transport
 
 The desktop or headless service signs an empty GET to the exact registry origin

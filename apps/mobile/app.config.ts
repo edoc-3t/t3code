@@ -356,6 +356,7 @@ const config: ExpoConfig = {
     favicon: variant.assets.appIcon,
   },
   plugins: [
+    "./plugins/withIroh.cjs",
     "expo-asset",
     [
       "expo-font",

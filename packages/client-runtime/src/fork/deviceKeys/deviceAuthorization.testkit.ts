@@ -112,6 +112,7 @@ export interface RecordedRequest {
 export type PassReply = Response | (() => Response);
 
 export const makeRig = Effect.fn("DeviceAuthorizationRig.make")(function* (input?: {
+  readonly failLoopback?: boolean;
   readonly view?: DeviceDirectoryView;
   /** The server's list has not arrived yet. */
   readonly listNotReady?: boolean;
@@ -128,6 +129,8 @@ export const makeRig = Effect.fn("DeviceAuthorizationRig.make")(function* (input
     const url = String(request);
     const method = init?.method ?? "GET";
     requests.push({ method, url, headers: new Headers(init?.headers) });
+    if (input?.failLoopback && new URL(url).hostname === "127.0.0.1")
+      throw new TypeError("offline");
     const path = new URL(url).pathname;
     if (path === "/.well-known/t3/environment") {
       return Response.json(descriptorJson(input?.descriptorEnvironmentId));
