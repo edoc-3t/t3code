@@ -15,6 +15,7 @@ import {
   joinRegistry,
   listRegistryDevices,
   renameRegistryDevice,
+  subscribeToNotifications,
   type RegistryEnvironment,
 } from "./registryClient";
 
@@ -29,6 +30,7 @@ export interface Membership {
   readonly deviceId: string;
   readonly name: string;
   readonly joinedAt: number;
+  readonly notifications?: boolean;
 }
 
 export type DeviceSyncState =
@@ -84,6 +86,14 @@ export interface DeviceSyncDeps {
   readonly store: SecretStore;
   readonly registry: RegistryEnvironment;
   readonly iroh?: ReturnType<typeof createMobileIroh>;
+  readonly notifications?:
+    | {
+        permitted(request: boolean): Promise<boolean>;
+        listening(): boolean;
+        start(origin: string, grant: string): boolean;
+        stop(): void;
+      }
+    | undefined;
   /** Hands the computers to the connection stack; null removes everything it saved. */
   readonly applyView: (view: DeviceDirectoryView | null) => Promise<void>;
 }
@@ -180,14 +190,76 @@ export function createDeviceSync(deps: DeviceSyncDeps) {
 
   const joined = () => (state._tag === "joined" ? state : null);
 
+  const listener = deps.notifications;
+  let changing: Promise<boolean> | null = null;
+  const changeNotifications = (enabled: boolean, restore = false): Promise<boolean> => {
+    const current = joined();
+    if (!current || !key || !listener || changing) return Promise.resolve(false);
+    const { membership } = current;
+    const target = { origin: membership.origin, registryId: membership.registryId, key };
+    const revoke = () => subscribeToNotifications(deps.registry, target, false).catch(() => null);
+    const change = async () => {
+      if (enabled) {
+        if (!(await listener.permitted(!restore)) || joined()?.membership !== membership)
+          return false;
+        const grant = await subscribeToNotifications(deps.registry, target, true);
+        if (!grant || joined()?.membership !== membership) {
+          await revoke();
+          return false;
+        }
+        try {
+          if (!listener.start(target.origin, grant)) {
+            await revoke();
+            return false;
+          }
+        } catch {
+          await revoke();
+          return false;
+        }
+      } else {
+        listener.stop();
+      }
+      if (restore) return true;
+      const next = { ...membership, notifications: enabled };
+      try {
+        await deps.store.setItemAsync(MEMBERSHIP_ITEM, JSON.stringify(next));
+      } catch {
+        listener.stop();
+        await revoke();
+        return false;
+      }
+      if (state._tag !== "joined" || state.membership !== membership) {
+        await revoke();
+        return false;
+      }
+      set({ ...state, membership: next });
+      if (!enabled) await revoke();
+      return true;
+    };
+    changing = change()
+      .catch(() => false)
+      .finally(() => {
+        changing = null;
+      });
+    return changing;
+  };
+
   const forget = async (removed: boolean) => {
     // Invalidate this membership before awaiting storage. A late list response must
     // neither restore removed environments nor block a new phone registration.
+    const membership = joined()?.membership;
+    const target =
+      membership?.notifications && key && !removed
+        ? { origin: membership.origin, registryId: membership.registryId, key }
+        : null;
     key = null;
     inFlight = null;
     lastAttemptMs = Number.NEGATIVE_INFINITY;
     set({ _tag: "loading" });
     try {
+      listener?.stop();
+      if (changing) await changing;
+      if (target) void subscribeToNotifications(deps.registry, target, false).catch(() => null);
       await Promise.all([deps.applyView(null), deps.iroh?.forget(deps.store)]);
       await deps.store.deleteItemAsync(MEMBERSHIP_ITEM);
       await deleteDeviceKey(deps.store);
@@ -266,6 +338,14 @@ export function createDeviceSync(deps: DeviceSyncDeps) {
         unreachable: false,
       });
       await deps.applyView(viewOfDevices(membership, body.devices, deps.iroh));
+      if (
+        joined()?.membership === membership &&
+        membership.notifications === true &&
+        listener &&
+        !listener.listening()
+      ) {
+        await changeNotifications(true, true);
+      }
     } catch (error) {
       if (state._tag !== "joined" || state.membership !== membership) return;
       if (error instanceof RegistryError && error.code === "device_unknown") {
@@ -295,6 +375,8 @@ export function createDeviceSync(deps: DeviceSyncDeps) {
       return () => listeners.delete(listener);
     },
     load,
+    canNotify: Boolean(listener),
+    setNotifications: (enabled: boolean) => changeNotifications(enabled),
 
     /**
      * Brings the list up to date. A foreground return calls this without `force` and is skipped

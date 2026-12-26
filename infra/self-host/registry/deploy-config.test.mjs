@@ -81,7 +81,7 @@ const published = (service) =>
  * `caddy adapt` of the configuration directory that caddy/conf.sh writes and of a sites directory (with these files in it),
  * mounted where docker-compose.yml puts them. Returns the JSON text of the result.
  */
-function adapt({ test = false, ntfy = false, frps = false, iroh, email, env = {}, sites = {} }) {
+function adapt({ test = false, frps = false, iroh, email, env = {}, sites = {} }) {
   const dir = NodeFS.mkdtempSync(NodePath.join(work, "adapt-"));
   const sitesDir = NodePath.join(dir, "sites");
   NodeFS.mkdirSync(sitesDir);
@@ -95,7 +95,6 @@ function adapt({ test = false, ntfy = false, frps = false, iroh, email, env = {}
       NodePath.join(SELF_HOST, "caddy/conf.sh"),
       confDir,
       ...(test ? ["--test"] : []),
-      ...(ntfy ? ["--ntfy"] : []),
       ...(frps ? ["--frps"] : []),
       ...(iroh ? [iroh] : []),
       ...(email === undefined ? [] : ["--email", email]),
@@ -197,18 +196,10 @@ if (hasDocker) {
       assert.equal(host.services.caddy.environment.T3X_IROH_UPSTREAM, undefined);
     });
 
-    it("keeps legacy forwarding and push independent and opt-in", () => {
-      for (const profile of ["frps", "ntfy", "frps,ntfy"]) {
-        const { services } = composeConfig(
-          ["docker-compose.yml"],
-          "COMPOSE_PROFILES=" + profile + "\n",
-        );
-        assert.deepEqual(
-          Object.keys(services).toSorted(),
-          ["caddy", "registry", ...profile.split(",")].toSorted(),
-        );
-        for (const name of profile.split(",")) assert.equal(services[name].ports, undefined);
-      }
+    it("keeps legacy forwarding opt-in and private", () => {
+      const { services } = composeConfig(["docker-compose.yml"], "COMPOSE_PROFILES=frps\n");
+      assert.deepEqual(Object.keys(services).toSorted(), ["caddy", "frps", "registry"]);
+      assert.equal(services.frps.ports, undefined);
     });
 
     it("the host-network override puts Caddy on the host and publishes the rest on the loopback only", () => {
@@ -236,18 +227,14 @@ if (hasDocker) {
       assert.equal(env.T3X_REGISTRY_VHOST, at("registry", 8083));
     });
 
-    it("flipping the push server or the e-mail does not change Caddy's definition, so it needs no recreate", () => {
+    it("changing the e-mail does not change Caddy's definition, so it needs no recreate", () => {
       // Those switches are the contents of files in the configuration directory (caddy/conf.sh), never a variable here.
       for (const files of [
         ["docker-compose.yml"],
         ["docker-compose.yml", "docker-compose.host-network.yml"],
       ]) {
-        const base = caddyHash(files, "T3X_NTFY_ENABLED=1\nCOMPOSE_PROFILES=ntfy\nACME_EMAIL=\n");
-        assert.equal(
-          caddyHash(files, "T3X_NTFY_ENABLED=0\nCOMPOSE_PROFILES=\nACME_EMAIL=you@example.com\n"),
-          base,
-          files.join(" + "),
-        );
+        const base = caddyHash(files, "ACME_EMAIL=\n");
+        assert.equal(caddyHash(files, "ACME_EMAIL=you@example.com\n"), base, files.join(" + "));
       }
     });
 
@@ -273,16 +260,10 @@ if (hasDocker) {
       }
     });
 
-    it("tells the registry whether the push server is installed", () => {
-      const registry = (env) => composeConfig(["docker-compose.yml"], env).services.registry;
-      assert.equal(registry("").environment.T3X_NTFY_ENABLED, "0");
-      assert.equal(registry("T3X_NTFY_ENABLED=1\n").environment.T3X_NTFY_ENABLED, "1");
-    });
-
     it("the host ports can be changed in .env", () => {
       const { services } = composeConfig(
         ["docker-compose.yml", "docker-compose.host-network.yml"],
-        "COMPOSE_PROFILES=frps,ntfy\nT3X_HOST_REGISTRY_PORT=28080\nT3X_HOST_ROUTER_PORT=28083\nT3X_HOST_FRPS_PORT=27000\n",
+        "COMPOSE_PROFILES=frps\nT3X_HOST_REGISTRY_PORT=28080\nT3X_HOST_ROUTER_PORT=28083\nT3X_HOST_FRPS_PORT=27000\n",
       );
       assert.equal(services.caddy.environment.T3X_REGISTRY_API, "127.0.0.1:28080");
       assert.equal(services.caddy.environment.T3X_FRPS_CONTROL, "127.0.0.1:27000");
@@ -299,10 +280,6 @@ if (hasDocker) {
           .toSorted(),
         [17088, 27000],
       );
-      assert.deepEqual(
-        published(services.ntfy).map((p) => p.host),
-        [17090],
-      );
     });
   });
 }
@@ -315,14 +292,13 @@ if (hasDocker || caddyBinary) {
       T3X_REGISTRY_VHOST: "127.0.0.1:17083",
       T3X_FRPS_CONTROL: "127.0.0.1:17000",
       T3X_FRPS_VHOST: "127.0.0.1:17088",
-      T3X_NTFY_UPSTREAM: "127.0.0.1:17090",
     };
 
     it("the default upstreams are the compose services, and an empty sites directory is fine", () => {
       const json = adapt({});
       assert.deepEqual(dials(json), ["registry:8080", "registry:8083"]);
       assert.match(json, /"versions":\["1\.1"\]/);
-      assert.doesNotMatch(json, /frps|~!frp|ntfy/);
+      assert.doesNotMatch(json, /frps|~!frp/);
       assert.match(json, /"endpoint":"http:\/\/registry:8082\/ask"/);
       // On-demand certificates only for names under the domain: a policy for every name would break default_sni.
       assert.doesNotMatch(json, /\{"on_demand":true\}/);
@@ -342,19 +318,14 @@ if (hasDocker || caddyBinary) {
     it("the host-network variables move every upstream, including the certificate question", () => {
       const json = adapt({ env: HOST_ENV });
       assert.deepEqual(dials(json), ["127.0.0.1:17080", "127.0.0.1:17083"]);
-      const compat = adapt({ frps: true, ntfy: true, env: HOST_ENV });
-      assert.deepEqual(dials(compat), [
-        "127.0.0.1:17000",
-        "127.0.0.1:17080",
-        "127.0.0.1:17088",
-        "127.0.0.1:17090",
-      ]);
+      const compat = adapt({ frps: true, env: HOST_ENV });
+      assert.deepEqual(dials(compat), ["127.0.0.1:17000", "127.0.0.1:17080", "127.0.0.1:17088"]);
       assert.match(json, /"endpoint":"http:\/\/127\.0\.0\.1:17082\/ask"/);
       // The registry's rate limit and the wildcard router's visitor address both come from the peer address of Caddy's connection.
       assert.equal(json.split('"X-T3x-Client-Ip":["{http.request.remote.host}"]').length - 1, 2);
     });
 
-    it("ntfy's and the computers' names fall under an on-demand policy, the apex under a managed one", () => {
+    it("computer names fall under an on-demand policy, the apex under a managed one", () => {
       // The first policy whose subjects match a name is the one Caddy uses for it (no subjects: every name).
       const policyFor = (json, name) =>
         JSON.parse(json).apps.tls.automation.policies.find(
@@ -378,17 +349,10 @@ if (hasDocker || caddyBinary) {
         },
       };
       for (const [layout, sites] of Object.entries(layouts)) {
-        const json = adapt({ sites, ntfy: true });
-        for (const name of ["ntfy.t3.example.com", "a.t3.example.com"]) {
-          assert.equal(policyFor(json, name).on_demand, true, `${name}, ${layout}`);
-        }
+        const json = adapt({ sites });
+        assert.equal(policyFor(json, "a.t3.example.com").on_demand, true, layout);
         assert.notEqual(policyFor(json, "t3.example.com").on_demand, true, `the apex, ${layout}`);
       }
-    });
-
-    it("without the push server there is no ntfy site; with --email the address is in the ACME policy", () => {
-      assert.doesNotMatch(adapt({ ntfy: false }), /ntfy/);
-      assert.match(adapt({ ntfy: true }), /"ntfy\.t3\.example\.com"/);
     });
 
     it("an e-mail is passed to ACME, and none is fine", () => {

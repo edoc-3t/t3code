@@ -108,7 +108,9 @@ export function describeDevice(
   const { path } = options;
   if (device.kind === "computer" && (path || device.online === true)) {
     const label = m(msg("Computer · online"));
-    return path ? `${label} · ${path.kind === "direct" ? "P2P" : "Relay"} ${path.rttMs} ms` : label;
+    return path
+      ? `${label} · ${path.kind === "direct" ? m(msg("P2P")) : m(msg("Relay"))} ${path.rttMs} ms`
+      : label;
   }
   const time = formatCompactRelativeTime(
     new Date(device.lastSeenAt * 1000).toISOString(),

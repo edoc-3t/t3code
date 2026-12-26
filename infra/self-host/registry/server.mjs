@@ -2,6 +2,7 @@ import { createTunnelRelay } from "./tunnel.mjs";
 // The registry's public API (/v1/*), plus the process entry point that also starts the frps plugin
 // listener (:8081) and the Caddy `ask` listener (:8082). Spec: research/self-host-device-keys.md 3.3, 3.4, 3.12.
 import * as NodeHttp from "node:http";
+import * as NodeCrypto from "node:crypto";
 import * as NodeNet from "node:net";
 import * as NodeURL from "node:url";
 
@@ -39,6 +40,7 @@ const ONLINE_WINDOW_SECONDS = 90;
 const ENVIRONMENT_ID = /^[A-Za-z0-9._-]{1,128}$/;
 const DEVICE_ID = /^[A-Za-z0-9_-]{43}$/;
 const isEndpointId = (id) => typeof id === "string" && /^[0-9a-f]{64}$/.test(id);
+const notificationDigest = (token) => NodeCrypto.createHash("sha256").update(token).digest("hex");
 
 /** The response for each error code. The descriptions are fixed: nothing from the request is echoed. */
 const ERRORS = {
@@ -80,7 +82,6 @@ export function loadConfig(env = process.env) {
     publicOrigin,
     domain: host,
     publicPort: port,
-    ntfyInstalled: env.T3X_NTFY_ENABLED === "1",
     irohEnabled: env.T3X_IROH_ENABLED === "1",
     irohQadEnabled: env.T3X_IROH_QAD_ENABLED === "1",
     irohAccessPort: number("T3X_IROH_ACCESS_PORT", 8084),
@@ -167,6 +168,9 @@ const ROUTES = [
   ["POST", /^\/v1\/join$/, "join"],
   ["GET", /^\/v1\/devices$/, "devices"],
   ["POST", /^\/v1\/iroh$/, "bindIroh"],
+  ["POST", /^\/v1\/notifications$/, "notify"],
+  ["POST", /^\/v1\/notifications\/subscribe$/, "subscribe"],
+  ["POST", /^\/v1\/notifications\/poll$/, "poll"],
   ["POST", /^\/v1\/invites$/, "createInvite"],
   ["GET", /^\/v1\/invites$/, "listInvites"],
   ["DELETE", /^\/v1\/invites\/([A-Za-z0-9_-]{11})$/, "deleteInvite"],
@@ -201,10 +205,12 @@ export function createApi({ store, config, now = nowSeconds, log = () => {} }) {
   };
   let inFlight = 0;
   let lastHostWarning = 0;
+  // One outstanding read per phone. Leave capacity for ordinary signed registry requests.
+  const waitingPhones = new Map();
 
   const rateLimited = (wait) => new HttpError("rate_limited", { "retry-after": String(wait) });
 
-  /** Verifies T3X-Proof for every route except /info. Returns the signing device and the parsed key. */
+  /** All mutations require the device's signature. The notification reader gets a narrower grant. */
   function authenticate(req, path, body, { forJoin }) {
     const fail = (reason, code = "invalid_proof") => {
       log({ event: "proof_rejected", reason, route: path });
@@ -375,6 +381,67 @@ export function createApi({ store, config, now = nowSeconds, log = () => {} }) {
       return { status: 200, body: { ok: true } };
     },
 
+    subscribe({ req, path, body }) {
+      const { device } = authenticate(req, path, body, { forJoin: false });
+      if (device.kind !== "phone") throw new HttpError("forbidden");
+      const { enabled } = parseJsonObject(body, ["enabled"], ["enabled"]);
+      if (typeof enabled !== "boolean") throw new HttpError("invalid_request");
+      const token = enabled ? NodeCrypto.randomBytes(32).toString("base64url") : null;
+      store.subscribePhone(device.id, token && notificationDigest(token), now());
+      waitingPhones.get(device.id)?.();
+      return { status: 200, body: { token, registryId: store.registryId } };
+    },
+
+    notify({ req, path, body }) {
+      const { device } = authenticate(req, path, body, { forJoin: false });
+      requireComputer(device);
+      const keys = ["id", "kind", "threadId"];
+      const event = parseJsonObject(body, keys, keys);
+      if (
+        typeof event.id !== "string" ||
+        !/^[a-f0-9]{64}$/.test(event.id) ||
+        !["approval", "input", "completed", "failed"].includes(event.kind) ||
+        typeof event.threadId !== "string" ||
+        !event.threadId.trim() ||
+        event.threadId.length > 256
+      ) {
+        throw new HttpError("invalid_request");
+      }
+      for (const phone of store.queueNotifications(device, event, now()))
+        waitingPhones.get(phone)?.();
+      return { status: 200, body: { ok: true } };
+    },
+
+    async poll({ req, res, body }) {
+      const token = /^Bearer ([\w-]{43})$/.exec(req.headers.authorization ?? "")?.[1];
+      if (!token) throw new HttpError("forbidden");
+      const { after } = parseJsonObject(body, ["after"], ["after"]);
+      if (!Number.isSafeInteger(after) || after < 0) throw new HttpError("invalid_request");
+      const digest = notificationDigest(token);
+      const read = () => {
+        const inbox = store.notificationInbox(digest, after, now());
+        if (!inbox) throw new HttpError("forbidden");
+        return inbox;
+      };
+      const { phone, events } = read();
+      if (events.length) return { status: 200, body: { events } };
+      if (waitingPhones.size >= MAX_IN_FLIGHT / 2) throw new HttpError("busy");
+      waitingPhones.get(phone)?.();
+      await new Promise((resolve) => {
+        const done = () => {
+          clearTimeout(timer);
+          res.off("close", done);
+          waitingPhones.delete(phone);
+          resolve();
+        };
+        const timer = setTimeout(done, 45_000);
+        waitingPhones.set(phone, done);
+        res.once("close", done);
+        if (res.destroyed) done();
+      });
+      return { status: 200, body: { events: read().events } };
+    },
+
     devices({ req, path, body }) {
       const { deviceId, device } = authenticate(req, path, body, { forJoin: false });
       store.touch(deviceId, "sync", now());
@@ -383,6 +450,7 @@ export function createApi({ store, config, now = nowSeconds, log = () => {} }) {
       // does is answered as if it had not.
       const at = now();
       const all = store.listDevices(config.irohEnabled);
+      const subscribers = store.notificationPhones(device, at);
       // The list is per viewer: a computer hidden from the viewer is not in `devices`, so for the viewer
       // it is as if it had been removed. Its identity (never its name or address) still goes along in
       // `hiddenPeers`, because a computer that hides from this one may still sign in to it and needs its key
@@ -408,7 +476,10 @@ export function createApi({ store, config, now = nowSeconds, log = () => {} }) {
             : {}),
           devices: all
             .filter((d) => isVisibleTo(d, deviceId))
-            .map((d) => publicDevice(d, at, deviceId)),
+            .map((d) => ({
+              ...publicDevice(d, at, deviceId),
+              ...(subscribers.has(d.id) ? { notificationSubscriber: true } : {}),
+            })),
           ...(hiddenPeers.length === 0 ? {} : { hiddenPeers }),
         },
       };
@@ -476,6 +547,7 @@ export function createApi({ store, config, now = nowSeconds, log = () => {} }) {
       requireVisible(device, store.getDevice(param));
       const removed = store.removeDevice(param, now());
       if (removed === null) throw new HttpError("not_found");
+      waitingPhones.get(param)?.();
       log({ event: "device_removed", by: device.id, deviceId: param, name: removed.device.name });
       return { status: 200, body: { removedAt: removed.removedAt, rev: removed.rev } };
     },
@@ -588,10 +660,18 @@ export function createApi({ store, config, now = nowSeconds, log = () => {} }) {
 
       if (req.headers["content-encoding"] !== undefined) throw new HttpError("invalid_request");
       const body = route.name === "info" ? Buffer.alloc(0) : await readBody(req, BODY_LIMIT_BYTES);
-      const result = await handlers[route.name]({ req, path: rawUrl, body, param: route.param });
+      const result = await handlers[route.name]({
+        req,
+        res,
+        path: rawUrl,
+        body,
+        param: route.param,
+      });
+      if (res.destroyed) return;
       send(res, result.status, result.body, result.headers);
       if (joinAttempt && result.status !== 201) limits.joinFailures.record(ip, now());
     } catch (caught) {
+      if (res.destroyed) return;
       let error = caught;
       if (error instanceof StoreError) error = new HttpError(error.code);
       if (!(error instanceof HttpError)) {

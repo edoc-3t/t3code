@@ -44,6 +44,12 @@ export interface RegistryTarget {
   readonly privateKey: Uint8Array;
 }
 
+export interface ThreadNotification {
+  readonly id: string;
+  readonly kind: "approval" | "input" | "completed" | "failed";
+  readonly threadId: string;
+}
+
 const REQUEST_TIMEOUT = "15 seconds";
 
 /**
@@ -80,6 +86,10 @@ export class RegistryClient extends Context.Service<
     readonly registerIroh: (
       target: RegistryTarget,
       endpointId: string,
+    ) => Effect.Effect<void, RegistryClientError>;
+    readonly notify: (
+      target: RegistryTarget,
+      notification: ThreadNotification,
     ) => Effect.Effect<void, RegistryClientError>;
     readonly createInvite: (
       target: RegistryTarget,
@@ -246,6 +256,16 @@ const make = Effect.gen(function* () {
       if (result.status !== 200) {
         return yield* new RegistryClientError({ kind: "protocol", status: result.status });
       }
+      yield* decode(Schema.Struct({ ok: Schema.Literal(true) }), result.json);
+    }),
+    notify: Effect.fn("RegistryClient.notify")(function* (target, { id, kind, threadId }) {
+      const result = yield* send({
+        origin: target.origin,
+        method: "POST",
+        path: "/v1/notifications",
+        body: { id, kind, threadId },
+        proof: proofOf(target),
+      });
       yield* decode(Schema.Struct({ ok: Schema.Literal(true) }), result.json);
     }),
     createInvite: Effect.fn("RegistryClient.createInvite")(function* (target, kind) {

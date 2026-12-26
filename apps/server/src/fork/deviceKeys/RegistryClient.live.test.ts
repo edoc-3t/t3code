@@ -132,6 +132,23 @@ const joinOther = Effect.fn("joinOther")(function* (
 });
 
 describe("against the real registry", () => {
+  it.live("signs notifications and sends only the three allowed fields", () =>
+    Effect.gen(function* () {
+      const { registry, client } = yield* start;
+      const host = yield* joinOther(registry.invite("computer"), {
+        name: "Studio",
+        kind: "computer",
+        environmentId: "env-studio",
+      });
+      const event = { id: "ab".repeat(32), kind: "approval", threadId: "thread-1" } as const;
+      const withExtraData = { ...event, title: "private title", body: "private message" };
+      yield* client.notify(host.target, withExtraData);
+      const request = registry.sent.at(-1);
+      assert.equal(request?.path, "/v1/notifications");
+      assert.equal(request?.bodyBytes, JSON.stringify(event).length);
+    }).pipe(Effect.provide(layerLive)),
+  );
+
   it.live(
     "registers the transport endpoint with a signed request and refreshes the device list",
     () =>

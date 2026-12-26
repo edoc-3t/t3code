@@ -202,6 +202,35 @@ export async function listRegistryDevices(
   return body;
 }
 
+export async function subscribeToNotifications(
+  env: RegistryEnvironment,
+  target: RegistryTarget,
+  enabled: boolean,
+): Promise<string | null> {
+  const { status, json } = await send(env, {
+    origin: target.origin,
+    method: "POST",
+    path: "/v1/notifications/subscribe",
+    proof: { kid: target.key.id, privateKey: target.key.privateKey },
+    body: { enabled },
+    timeoutMs: 5000,
+  });
+  if (
+    status !== 200 ||
+    typeof json !== "object" ||
+    json === null ||
+    !("registryId" in json) ||
+    json.registryId !== target.registryId ||
+    !("token" in json)
+  ) {
+    throw protocol(status);
+  }
+  if (!enabled && json.token === null) return null;
+  if (enabled && typeof json.token === "string" && /^[\w-]{43}$/.test(json.token))
+    return json.token;
+  throw protocol(status);
+}
+
 export async function registerIrohEndpoint(
   env: RegistryEnvironment,
   target: RegistryTarget,

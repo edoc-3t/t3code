@@ -1,8 +1,12 @@
 import Constants from "expo-constants";
 import { requireOptionalNativeModule } from "expo";
-import { Linking, Platform } from "react-native";
+import { Linking, PermissionsAndroid, Platform } from "react-native";
 
 interface AndroidAgentNotifications {
+  listening?(): boolean;
+  canAlert?(): boolean;
+  startListening?(origin: string, grant: string, scheme: string): boolean;
+  stopListening?(): void;
   configure(deviceId: string, userId: string, scheme: string, ongoingEnabled: boolean): void;
   clear(): void;
   setThreadOnScreen?(path: string | null): void;
@@ -14,6 +18,24 @@ const native =
   Platform.OS === "android"
     ? requireOptionalNativeModule<AndroidAgentNotifications>("T3AgentNotifications")
     : null;
+
+export const deviceNotifications =
+  native?.startListening && native.listening && native.stopListening
+    ? {
+        async permitted(request: boolean) {
+          if (request && Number(Platform.Version) >= 33) {
+            const permission = PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS;
+            if (!(await PermissionsAndroid.check(permission)))
+              await PermissionsAndroid.request(permission);
+          }
+          return native.canAlert?.() === true;
+        },
+        listening: () => native.listening?.() === true,
+        start: (origin: string, grant: string) =>
+          native.startListening?.(origin, grant, appScheme()) === true,
+        stop: () => native.stopListening?.(),
+      }
+    : undefined;
 
 export function supportsAndroidAgentNotifications(): boolean {
   return typeof native?.configure === "function" && typeof native?.clear === "function";

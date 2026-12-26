@@ -8957,5 +8957,10 @@
   "bb1270b2126e33f3": ["W środowiskach: ", ["count"]],
   "7411bdeb7cecff5d": ["Wylogować wszystkich pozostałych klientów na ", ["environment"], "?"],
   "a3ba97233cdeb61c": ["Wylogować wszystkich pozostałych klientów w środowiskach (", ["count"], ")?"],
-  "5effc6199cade99e": ["Połączenia z innych komputerów przestaną działać: ", ["machines"], "."]
+  "5effc6199cade99e": ["Połączenia z innych komputerów przestaną działać: ", ["machines"], "."],
+  "5261ae7bc903b553": "P2P",
+  "6b268e06ed44479c": "Przekaźnik",
+  "edfc71c37440e397": "Powiadomienia z serwera",
+  "459a697ed7c5833b": "Sprawdź uprawnienia do powiadomień oraz aktualność serwera.",
+  "9a8bee9cd4158e9f": "Utrzymuje połączenie, aby odbierać prośby o zatwierdzenie, pytania i wyniki zadań. Android wyświetla stałe powiadomienie."
 }

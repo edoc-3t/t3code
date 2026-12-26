@@ -33,15 +33,9 @@
 	}
 }
 
-# The optional push server (--ntfy).
-import /etc/caddy/conf/ntfy.caddy
-
 # Each computer gets a subdomain. The registry routes by Host on port 8083. The address is a wildcard and
 # not a bare `https://`: an on-demand site that matches every name also takes the certificate lookup of a client that
-# sends no SNI, and then `default_sni` (a *.options file) cannot find the certificate it points at. The price: the
-# wildcard covers ntfy.<domain>, so Caddy no longer obtains that name at startup and, unless its own site is also
-# on-demand (caddy/ntfy.caddy says `tls { on_demand }`), never at all: a name listed in an ordinary managed policy is
-# not put to `ask` at a handshake. The registry's `ask` says yes to ntfy when the push server is installed.
+# sends no SNI, and then `default_sni` (a *.options file) cannot find the certificate it points at.
 *.{$T3X_DOMAIN} {
 	tls {
 		on_demand

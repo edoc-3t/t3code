@@ -78,7 +78,6 @@ const USAGE = `用法：./t3x <命令>
   invites                                        列出还没用掉的邀请
   rename <名字> <新名字>                         改显示名（子域名不变）
   release <子域名>                               回收已移除电脑的子域名
-  ntfy                                           显示手机登录推送服务器要用的账号
   info                                           显示注册表信息`;
 
 /** Returns the process exit code. */
@@ -212,9 +211,6 @@ export function runCli(
         );
         return 0;
       }
-      case "ntfy":
-        err("ntfy 的账号信息在宿主机上，请直接运行 ./t3x ntfy（由 ./t3x 脚本处理，不经过容器）。");
-        return 1;
       default:
         err(USAGE);
         return command === undefined || command === "help" ? 0 : 2;

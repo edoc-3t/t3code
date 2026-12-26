@@ -205,6 +205,7 @@ import * as TunnelListener from "./fork/deviceKeys/TunnelListener.ts";
 import * as ForkDeviceKeys from "./fork/deviceKeys/layer.ts";
 import * as DeviceAssertionAuth from "./fork/deviceKeys/DeviceAssertionAuth.ts";
 import * as DeviceTunnel from "./fork/deviceKeys/DeviceTunnel.ts";
+import * as DeviceNotifications from "./fork/deviceKeys/DeviceNotifications.ts";
 import * as AuthAttemptLimiter from "./auth/AuthAttemptLimiter.ts";
 import * as PublicUrls from "./environment/PublicUrls.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
@@ -810,7 +811,9 @@ const layerServerRestart = Layer.effect(
 
 const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   AgentAwarenessRelay.layer,
-  ForkDeviceKeys.layer,
+  Layer.effectDiscard(ServerActivation.forkParked(DeviceNotifications.watch)).pipe(
+    Layer.provideMerge(ForkDeviceKeys.layer),
+  ),
   ProviderHostPathWatcher.layer.pipe(Layer.provide(layerDesktopTelemetryReceiver)),
   HeldHooksWaker.layer,
   HostTimeZone.layer,

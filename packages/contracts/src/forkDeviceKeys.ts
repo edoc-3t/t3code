@@ -90,6 +90,7 @@ export type DeviceVisibilityRegistryState = typeof DeviceVisibilityRegistryState
 // Registry wire format (3.3). Phones decode these directly.
 export const RegistryDevice = Schema.Struct({
   id: Schema.String,
+  notificationSubscriber: Schema.optionalKey(Schema.Boolean),
   irohEndpointId: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/))),
   name: Schema.String,
   kind: DeviceKind,

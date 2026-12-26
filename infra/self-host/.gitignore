@@ -1,4 +1,4 @@
-# Written by setup.sh on the VPS: the domain, and the ntfy account password.
+# Local configuration, credentials from earlier deployments and relay certificates.
 .env
 secrets/
 iroh-tls/

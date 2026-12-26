@@ -176,6 +176,5 @@ describe("./t3x devices, revoke, rename, release, info", () => {
     assert.equal(cli([]).code, 0);
     assert.equal(cli(["bogus"]).code, 2);
     assert.match(cli(["bogus"]).err, /用法/);
-    assert.equal(cli(["ntfy"]).code, 1);
   });
 });

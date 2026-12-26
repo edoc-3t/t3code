@@ -15,19 +15,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
-import com.google.firebase.messaging.RemoteMessage
-import expo.modules.notifications.service.ExpoFirebaseMessagingService
 import java.security.MessageDigest
-
-class AgentMessagingService : ExpoFirebaseMessagingService() {
-  override fun onMessageReceived(remoteMessage: RemoteMessage) {
-    if (remoteMessage.data["t3_kind"] == "agent_activity") {
-      AgentNotifications.receive(this, remoteMessage.data)
-    } else {
-      super.onMessageReceived(remoteMessage)
-    }
-  }
-}
 
 class AgentActivityDismissReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
@@ -402,6 +390,38 @@ object AgentNotifications {
         )
       )
     }
+  }
+
+  fun canAlert(context: Context): Boolean =
+    NotificationManagerCompat.from(context).areNotificationsEnabled() &&
+      (
+        Build.VERSION.SDK_INT < 26 ||
+          manager(context).getNotificationChannel(ALERT_CHANNEL)?.importance !=
+          NotificationManager.IMPORTANCE_NONE
+        )
+
+  fun showDeviceAlert(
+    context: Context,
+    scheme: String,
+    path: String?,
+    title: String,
+    body: String
+  ) {
+    if (path != null && path == threadOnScreen &&
+      ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+    ) {
+      return
+    }
+    channels(context)
+    manager(context).notify(
+      "edoc-device:${path ?: title}",
+      73003,
+      base(context, ALERT_CHANNEL)
+        .setContentTitle(title).setContentText(body)
+        .setAutoCancel(true)
+        .setContentIntent(contentIntent(context, scheme, path, 73003))
+        .build()
+    )
   }
 
   private fun base(context: Context, channel: String): NotificationCompat.Builder =

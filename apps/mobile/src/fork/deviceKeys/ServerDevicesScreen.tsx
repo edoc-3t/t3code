@@ -13,6 +13,7 @@ import { Notice } from "../../components/ui/Notice";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { SettingsScreen } from "../../features/settings/components/SettingsScreen";
 import { SettingsSection } from "../../features/settings/components/SettingsSection";
+import { SettingsSwitchRow } from "../../features/settings/components/SettingsSwitchRow";
 import { useNowMinuteMs } from "../../lib/clock";
 import { msg, useMessages } from "gt-react-native";
 import { deviceEnvironmentIndex, peerWait } from "./deviceKeysRuntime";
@@ -228,6 +229,18 @@ function JoinedServer({
   // Upstream's minute clock: the labels below change at most once a minute.
   const nowMs = useNowMinuteMs();
   const notice = serverNotice(m, state, nowMs);
+  const [updating, setUpdating] = useState(false);
+  const toggleNotifications = async (enabled: boolean) => {
+    setUpdating(true);
+    const ok = await deviceSync.setNotifications(enabled);
+    setUpdating(false);
+    if (!ok) {
+      Dialog.alert(
+        m(msg("Server notifications")),
+        m(msg("Check notification permissions and make sure your server is up to date.")),
+      );
+    }
+  };
   // The list carries the current name; the saved membership only has the one given at joining.
   const ownName =
     state.devices.find((device) => device.id === state.membership.deviceId)?.name ??
@@ -260,6 +273,23 @@ function JoinedServer({
           />
         ))}
       </SettingsSection>
+      {deviceSync.canNotify ? (
+        <SettingsSection
+          footer={m(
+            msg(
+              "Keeps a connection open for approvals, questions, and task results. Android shows a persistent notification.",
+            ),
+          )}
+        >
+          <SettingsSwitchRow
+            icon="bell.badge"
+            label={m(msg("Server notifications"))}
+            value={state.membership.notifications === true}
+            disabled={updating}
+            onValueChange={(enabled) => void toggleNotifications(enabled)}
+          />
+        </SettingsSection>
+      ) : null}
       <SettingsSection footer={m(msg("A phone can only rename itself."))}>
         <ListActionRow
           icon="pencil"

@@ -4,12 +4,32 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.os.Build
 import android.provider.Settings
+import androidx.core.content.ContextCompat
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 
 class T3AgentNotificationsModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("T3AgentNotifications")
+
+    Function("listening") { DeviceNotificationsService.listening }
+
+    Function("canAlert") {
+      appContext.reactContext?.let { AgentNotifications.canAlert(it) } == true
+    }
+
+    Function("startListening") { origin: String, grant: String, scheme: String ->
+      val context = requireNotNull(appContext.reactContext)
+      val intent = Intent(context, DeviceNotificationsService::class.java)
+        .putExtra("origin", origin).putExtra("grant", grant).putExtra("scheme", scheme)
+      ContextCompat.startForegroundService(context, intent) != null
+    }
+
+    Function("stopListening") {
+      appContext.reactContext?.let {
+        it.stopService(Intent(it, DeviceNotificationsService::class.java))
+      }
+    }
 
     Function("configure") {
         deviceId: String,

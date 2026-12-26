@@ -33,9 +33,9 @@ before(() => {
 after(() => NodeFS.rmSync(work, { recursive: true, force: true }));
 
 /** The registry's own ask handler on an ephemeral port: computer "a" is registered. `asked` lists the names it was asked about. */
-async function startAsk(ntfyInstalled) {
+async function startAsk() {
   const store = { hasRegisteredSubdomain: (label) => label === "a" };
-  const server = createAskServer({ store, config: { domain: DOMAIN, ntfyInstalled } });
+  const server = createAskServer({ store, config: { domain: DOMAIN } });
   const asked = [];
   const answers = new Map();
   const waiting = new Map();
@@ -99,10 +99,10 @@ function writeIpSite(sites) {
 }
 
 /**
- * Runs the real Caddyfile (and the real ntfy and e-mail snippets) over a sites directory that `fill` fills, until Caddy has
+ * Runs the real Caddyfile (and the e-mail snippet) over a sites directory that `fill` fills, until Caddy has
  * served what it can serve locally, calls `body(port)`, and always removes the container.
  */
-async function withCaddy({ askPort, fill, waitForIpSite, ntfy = true }, body) {
+async function withCaddy({ askPort, fill, waitForIpSite }, body) {
   const sites = NodePath.join(work, `sites-${NodeCrypto.randomUUID()}`);
   NodeFS.mkdirSync(sites);
   fill(sites);
@@ -110,7 +110,7 @@ async function withCaddy({ askPort, fill, waitForIpSite, ntfy = true }, body) {
   const conf = NodePath.join(work, `conf-${NodeCrypto.randomUUID()}`);
   const written = NodeChildProcess.spawnSync(
     "bash",
-    [NodePath.join(SELF_HOST, "caddy/conf.sh"), conf, ...(ntfy ? ["--ntfy"] : [])],
+    [NodePath.join(SELF_HOST, "caddy/conf.sh"), conf],
     { encoding: "utf8" },
   );
   assert.equal(written.status, 0, written.stderr);
@@ -214,23 +214,14 @@ if (hasDocker) {
         true,
       ],
     ]) {
-      it(`${layout}: ntfy and computer names are put to ask, the apex is managed in advance`, async () => {
-        const ask = await startAsk(true);
+      it(`${layout}: computer names are put to ask, the apex is managed in advance`, async () => {
+        const ask = await startAsk();
         try {
           await withCaddy({ askPort: ask.port, fill, waitForIpSite }, async (port) => {
-            await handshakes(ask, port, [
-              `ntfy.${DOMAIN}`,
-              `a.${DOMAIN}`,
-              `evil.${DOMAIN}`,
-              DOMAIN,
-            ]);
-            // ntfy.<domain> must be on-demand like a computer's name: a managed name never reaches ask and, being
-            // under the wildcard, is not obtained at startup either, so it would never get a certificate.
-            assert.deepEqual(ask.asked.toSorted(), [
-              `a.${DOMAIN}`,
-              `evil.${DOMAIN}`,
-              `ntfy.${DOMAIN}`,
-            ]);
+            await handshakes(ask, port, [`a.${DOMAIN}`, `evil.${DOMAIN}`, DOMAIN]);
+            assert.deepEqual(ask.asked.toSorted(), [`a.${DOMAIN}`, `evil.${DOMAIN}`]);
+            assert.equal(ask.answers.get(`a.${DOMAIN}`), 200);
+            assert.equal(ask.answers.get(`evil.${DOMAIN}`), 403);
           });
         } finally {
           ask.server.close();
@@ -239,7 +230,7 @@ if (hasDocker) {
     }
 
     it("a site's own certificate files are served, and default_sni still finds the IP site's certificate", async () => {
-      const ask = await startAsk(true);
+      const ask = await startAsk();
       try {
         await withCaddy(
           {
@@ -262,28 +253,6 @@ if (hasDocker) {
         );
       } finally {
         ask.server.close();
-      }
-    });
-
-    it("the registry answers yes to ntfy with the push server and no without it; Caddy asks either way", async () => {
-      for (const ntfyInstalled of [true, false]) {
-        const ask = await startAsk(ntfyInstalled);
-        try {
-          await withCaddy(
-            { askPort: ask.port, fill: () => {}, waitForIpSite: false, ntfy: ntfyInstalled },
-            async (port) => {
-              await handshakes(ask, port, [`ntfy.${DOMAIN}`, `www.${DOMAIN}`]);
-              assert.equal(ask.answers.get(`ntfy.${DOMAIN}`), ntfyInstalled ? 200 : 403);
-              assert.equal(
-                ask.answers.get(`www.${DOMAIN}`),
-                403,
-                "another reserved name is never yes",
-              );
-            },
-          );
-        } finally {
-          ask.server.close();
-        }
       }
     });
   });

@@ -12,6 +12,7 @@ import {
   REFRESH_INTERVAL_MS,
   createDeviceSync,
   type DeviceSyncState,
+  type DeviceSyncDeps,
 } from "./deviceSync";
 import type { RegistryFetch } from "./registryClient";
 
@@ -162,6 +163,13 @@ function fakeRegistry(options: { registryId?: string } = {}) {
       devices.set(caller.id, { ...caller, irohEndpointId: endpointId });
       return json(200, { ok: true });
     }
+    if (path === "/v1/notifications/subscribe") {
+      const caller = callerOf();
+      if (!caller) return json(401, { error: "device_unknown" });
+      check(caller.jwk);
+      const { enabled } = JSON.parse(new TextDecoder().decode(body));
+      return json(200, { registryId: REGISTRY_ID, token: enabled ? "s".repeat(43) : null });
+    }
     if (path === "/v1/devices") {
       const caller = callerOf();
       if (caller === undefined) return json(401, { error: "device_unknown" });
@@ -211,12 +219,14 @@ function setup(
   registryOptions: { registryId?: string } = {},
   stored: Record<string, string> = {},
   iroh?: ReturnType<typeof createMobileIroh>,
+  notifications?: DeviceSyncDeps["notifications"],
 ) {
   const registry = fakeRegistry(registryOptions);
   const storage = memoryStore(stored);
   const views: Array<unknown> = [];
   let counter = 0;
   const sync = createDeviceSync({
+    notifications,
     ...(iroh && { iroh }),
     store: storage.store,
     registry: {
@@ -233,6 +243,85 @@ const joinedState = (state: DeviceSyncState) => {
   if (state._tag !== "joined") throw new Error(`expected joined, was ${state._tag}`);
   return state;
 };
+
+describe("notifications from the joined server", () => {
+  const path = "/v1/notifications/subscribe";
+  function fixture() {
+    let grant: string | null = null;
+    let allowed = true;
+    const listener = {
+      listening: () => grant !== null,
+      start: (origin: string, token: string) => {
+        expect(origin).toBe(ORIGIN);
+        grant = token;
+        return true;
+      },
+      stop: () => {
+        grant = null;
+      },
+      permitted: async () => allowed,
+    };
+    return {
+      ...setup({}, {}, undefined, listener),
+      listener,
+      grant: () => grant,
+      deny: () => {
+        allowed = false;
+      },
+    };
+  }
+
+  it("uses the signed subscription only after opt-in and restores it without persisting grants", async () => {
+    const { sync, registry, storage, listener, grant } = fixture();
+    await sync.load();
+    await sync.join(invite(), "Phone");
+    const requests = () => registry.requests.filter((r) => r.url.endsWith(path));
+    expect(requests()).toHaveLength(0);
+    expect(await sync.setNotifications(true)).toBe(true);
+    expect(grant()).toBe("s".repeat(43));
+    expect([...storage.items.values()].join("")).not.toContain(grant());
+    await sync.refresh({ force: true });
+    expect(requests()).toHaveLength(1);
+    listener.stop();
+    await sync.load();
+    await sync.refresh({ force: true });
+    expect(requests()).toHaveLength(2);
+    expect(grant()).toBeTruthy();
+    expect(await sync.setNotifications(false)).toBe(true);
+    expect(grant()).toBeNull();
+    await sync.refresh({ force: true });
+    expect(requests()).toHaveLength(3);
+    expect(JSON.parse(new TextDecoder().decode(requests().at(-1)?.body))).toEqual({
+      enabled: false,
+    });
+  });
+
+  it("does not start on a registry mismatch or when permissions are denied", async () => {
+    const { sync, registry, deny, grant } = fixture();
+    await sync.load();
+    await sync.join(invite(), "Phone");
+    registry.state.reply.set(path, () =>
+      Response.json({ registryId: "other", token: "s".repeat(43) }),
+    );
+    expect(await sync.setNotifications(true)).toBe(false);
+    registry.state.reply.delete(path);
+    deny();
+    expect(await sync.setNotifications(true)).toBe(false);
+    expect(grant()).toBeNull();
+    expect(registry.requests.filter((r) => r.url.endsWith(path))).toHaveLength(1);
+  });
+
+  it("stops immediately on removal and does not revive the subscription on rejoin", async () => {
+    const { sync, registry, grant } = fixture();
+    await sync.load();
+    await sync.join(invite(), "Phone");
+    await sync.setNotifications(true);
+    registry.remove(joinedState(sync.state()).membership.deviceId);
+    await sync.refresh({ force: true });
+    expect(grant()).toBeNull();
+    expect(sync.state()._tag).toBe("not-joined");
+  });
+});
 
 describe("native routes on a joined phone", () => {
   const computerId = "a".repeat(64);

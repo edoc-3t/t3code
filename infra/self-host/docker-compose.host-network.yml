@@ -12,7 +12,6 @@
 #   T3X_HOST_IROH_PORT     (17084)  native iroh relay (not the private registry callback)
 #   T3X_HOST_FRPS_PORT     (17000)  legacy frps control (--frps only)
 #   T3X_HOST_VHOST_PORT    (17088)  legacy virtual hosts (--frps only)
-#   T3X_HOST_NTFY_PORT     (17090)  ntfy
 services:
   caddy:
     network_mode: host
@@ -23,7 +22,6 @@ services:
       T3X_REGISTRY_VHOST: 127.0.0.1:${T3X_HOST_ROUTER_PORT:-17083}
       T3X_FRPS_CONTROL: 127.0.0.1:${T3X_HOST_FRPS_PORT:-17000}
       T3X_FRPS_VHOST: 127.0.0.1:${T3X_HOST_VHOST_PORT:-17088}
-      T3X_NTFY_UPSTREAM: 127.0.0.1:${T3X_HOST_NTFY_PORT:-17090}
 
   registry:
     ports:
@@ -39,7 +37,3 @@ services:
     ports:
       - "127.0.0.1:${T3X_HOST_FRPS_PORT:-17000}:7000"
       - "127.0.0.1:${T3X_HOST_VHOST_PORT:-17088}:8080"
-
-  ntfy:
-    ports:
-      - "127.0.0.1:${T3X_HOST_NTFY_PORT:-17090}:80"

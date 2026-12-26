@@ -8488,5 +8488,10 @@
   "bb1270b2126e33f3": ["Auf ", ["count"], " Umgebungen"],
   "7411bdeb7cecff5d": ["Alle anderen Clients auf ", ["environment"], " abmelden?"],
   "a3ba97233cdeb61c": ["Alle anderen Clients auf ", ["count"], " Umgebungen abmelden?"],
-  "5effc6199cade99e": ["Verknüpfungen von anderen Rechnern funktionieren dann nicht mehr: ", ["machines"], "."]
+  "5effc6199cade99e": ["Verknüpfungen von anderen Rechnern funktionieren dann nicht mehr: ", ["machines"], "."],
+  "5261ae7bc903b553": "P2P",
+  "6b268e06ed44479c": "Relay",
+  "edfc71c37440e397": "Serverbenachrichtigungen",
+  "459a697ed7c5833b": "Prüfe die Benachrichtigungsberechtigungen und ob dein Server aktuell ist.",
+  "9a8bee9cd4158e9f": "Hält eine Verbindung für Freigaben, Fragen und Aufgabenergebnisse offen. Android zeigt eine dauerhafte Benachrichtigung."
 }

@@ -188,6 +188,8 @@ export const layerFakeRegistry = Layer.unwrap(
             }),
           ),
         ),
+      notify: (target, notification) =>
+        gate(target).pipe(Effect.andThen(Effect.sync(() => void record("notify", notification)))),
       createInvite: (target, kind) =>
         gate(target).pipe(
           Effect.andThen(

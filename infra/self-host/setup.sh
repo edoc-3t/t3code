@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
 # 在 VPS 上安装注册表、内置隧道、iroh 和 HTTPS。
 #
-#   ./setup.sh --domain t3.example.com [--email you@example.com | --no-email] [--iroh | --iroh-qad | --no-iroh] [--frps | --no-frps] [--ntfy | --no-ntfy]
+#   ./setup.sh --domain t3.example.com [--email you@example.com | --no-email] [--iroh | --iroh-qad | --no-iroh] [--frps | --no-frps]
 #   --iroh             启用原生设备中继，不开 UDP。新装默认启用，旧部署保持原设置。--no-iroh 关闭。
 #   --iroh-qad         再开 UDP 7842 地址发现。需先为注册域名准备 iroh-tls/default.crt 和 default.key。
 #   --frps             将电脑子域名转交旧版 frpc 客户端，--no-frps 切回内置隧道。
-#   --ntfy             另启推送服务器，默认关闭。
 #
 # 只需要 Docker 和 compose 插件：脚本不装任何软件包，不起系统服务，也不改防火墙。
 # 80/tcp 和 443/tcp 要你自己放行。邮箱可以不填：Let's Encrypt 现在不再发到期提醒。
@@ -13,16 +12,16 @@
 # 这台 VPS 上已经有别的网站时（见 README 的“这台 VPS 上已经有别的网站”）：
 #   T3X_COMPOSE_FILES=docker-compose.yml:docker-compose.host-network.yml ./setup.sh --domain ...
 #   T3X_SITES_DIR      别的网站的 Caddy 站点文件放在哪里（默认是脚本所在目录里的 sites/，相对路径也相对脚本所在目录）
-#   T3X_HOST_REGISTRY_PORT、T3X_HOST_ASK_PORT、T3X_HOST_ROUTER_PORT、T3X_HOST_IROH_PORT、T3X_HOST_FRPS_PORT、T3X_HOST_VHOST_PORT、T3X_HOST_NTFY_PORT
+#   T3X_HOST_REGISTRY_PORT、T3X_HOST_ASK_PORT、T3X_HOST_ROUTER_PORT、T3X_HOST_IROH_PORT、T3X_HOST_FRPS_PORT、T3X_HOST_VHOST_PORT
 #                      宿主机网络下 Caddy 访问其他服务用的回环端口（默认见 docker-compose.host-network.yml）
 #   --recreate-caddy   Caddy 的定义变了（镜像、挂载、环境变量）时才需要：重建 Caddy，这台 VPS 上别的网站会断几秒；
-#                      不加的话 setup.sh 不动正在跑的 Caddy。配置内容变了（升级、开关推送服务器、改邮箱）只重载，不断网站。
+#                      不加的话 setup.sh 不动正在跑的 Caddy。配置内容变了（升级、切换中继、改邮箱）只重载，不断网站。
 #
 # 重新运行（升级）时，没有再次给出的选择沿用已有 .env 里的：T3X_COMPOSE_FILES、T3X_SITES_DIR、T3X_PROJECT、
-# T3X_HOST_*、邮箱、推送服务器。再次给出就按新值，并打印一行提示；给空值（--no-email、T3X_SITES_DIR= 等）是改回默认。
+# T3X_HOST_*、邮箱、中继和隧道设置。再次给出就按新值，并打印一行提示；给空值（--no-email、T3X_SITES_DIR= 等）是改回默认。
 #
 # 想在不能被弄脏的机器上试用（见 README 的“本地试用”）：
-#   T3X_DATA_DIR       .env 和 secrets/ 放在哪里（默认是脚本所在目录）
+#   T3X_DATA_DIR       .env 和 Caddy 配置目录 放在哪里（默认是脚本所在目录）
 #   T3X_COMPOSE_FILES  用哪些 compose 文件，冒号分隔，相对脚本所在目录（默认 docker-compose.yml）
 #   T3X_PROJECT        compose 项目名（默认 t3x）
 #   --public-port      HTTPS 站点对外的端口（默认 443）
@@ -40,8 +39,6 @@ domain=""
 email=""
 email_given=0
 public_port=443
-ntfy=0
-ntfy_given=0
 frps=""
 iroh=""
 recreate_caddy=0
@@ -67,8 +64,6 @@ while [ $# -gt 0 ]; do
     --iroh) iroh=1; shift ;;
     --iroh-qad) iroh=qad; shift ;;
     --no-iroh) iroh=0; shift ;;
-    --no-ntfy) ntfy=0; ntfy_given=1; shift ;;
-    --ntfy) ntfy=1; ntfy_given=1; shift ;;
     --recreate-caddy) recreate_caddy=1; shift ;;
     --dry-run) dry_run=1; shift ;;
     -h | --help) usage; exit 0 ;;
@@ -207,7 +202,7 @@ if [ "$public_port" != 443 ] && [ "$local_trial" = 0 ]; then
   fail "--public-port 只用于本地试用（需要 T3X_COMPOSE_FILES=docker-compose.yml:docker-compose.test.yml）"
 fi
 
-# The e-mail and the push server: what the install chose, unless given again.
+# Keep the existing ACME e-mail unless one is given.
 if [ "$email_given" = 0 ]; then
   email=$(env_value ACME_EMAIL)
 elif [ "$(env_value ACME_EMAIL)" != "$email" ] && [ -f "$env_file" ]; then
@@ -216,21 +211,6 @@ fi
 # A saved profile records an explicit opt-in to legacy forwarding.
 if [ -z "$frps" ]; then
   case ",$(env_value COMPOSE_PROFILES)," in *,frps,*) frps=1 ;; *) frps=0 ;; esac
-fi
-kept_ntfy=$(env_value T3X_NTFY_ENABLED)
-case "$kept_ntfy" in
-  0 | 1) ;;
-  '')
-    # An older .env: the push server was installed if its compose profile was on.
-    case ",$(env_value COMPOSE_PROFILES)," in *,ntfy,*) kept_ntfy=1 ;; *) kept_ntfy=0 ;; esac
-    [ -f "$env_file" ] || kept_ntfy=""
-    ;;
-  *) fail "$env_file 里的 T3X_NTFY_ENABLED 是「$kept_ntfy」，只能是 0 或 1。改成 0 或 1（装了推送服务器是 1），或者删掉这个文件再运行 setup.sh（数据卷不受影响）。" ;;
-esac
-if [ "$ntfy_given" = 0 ] && [ -n "$kept_ntfy" ]; then
-  ntfy=$kept_ntfy
-elif [ "$ntfy_given" = 1 ] && [ -n "$kept_ntfy" ] && [ "$kept_ntfy" != "$ntfy" ]; then
-  echo "提示：推送服务器和已有的 $env_file 里不同，这次按新的来（现在：${ntfy}，原来：${kept_ntfy}）。" >&2
 fi
 # The value goes into .env and into the Caddyfile, so only a plain address is accepted.
 if [ -n "$email" ] && { [ "${#email}" -gt 254 ] || [[ ! $email =~ $email_pattern ]]; }; then
@@ -255,7 +235,7 @@ host_ports_text=""
 iroh_host_port=""
 case ":$COMPOSE_FILES:" in
   *:docker-compose.host-network.yml:*)
-    for entry in T3X_HOST_REGISTRY_PORT:17080 T3X_HOST_ASK_PORT:17082 T3X_HOST_ROUTER_PORT:17083 T3X_HOST_IROH_PORT:17084 T3X_HOST_FRPS_PORT:17000 T3X_HOST_VHOST_PORT:17088 T3X_HOST_NTFY_PORT:17090; do
+    for entry in T3X_HOST_REGISTRY_PORT:17080 T3X_HOST_ASK_PORT:17082 T3X_HOST_ROUTER_PORT:17083 T3X_HOST_IROH_PORT:17084 T3X_HOST_FRPS_PORT:17000 T3X_HOST_VHOST_PORT:17088; do
       key=${entry%%:*}
       settle port "$key" "$(is_set "$key")" "${!key:-}" "${entry##*:}"
       if [[ ! $port =~ ^[0-9]{1,5}$ ]] || [ "$port" -lt 1 ] || [ "$port" -gt 65535 ]; then
@@ -269,10 +249,8 @@ $key=$port"
 esac
 
 origin="https://$domain"
-ntfy_url="https://ntfy.$domain"
 if [ "$public_port" != 443 ]; then
   origin="$origin:$public_port"
-  ntfy_url="$ntfy_url:$public_port"
 fi
 
 compose_args=(-p "$PROJECT" --env-file "$DATA_DIR/.env")
@@ -286,7 +264,6 @@ compose() {
 profiles=""
 [ "$iroh" = 0 ] || profiles=iroh
 [ "$frps" = 0 ] || profiles=${profiles:+$profiles,}frps
-[ "$ntfy" = 0 ] || profiles=${profiles:+$profiles,}ntfy
 
 env_text="# 由 setup.sh 写入。换域名：删掉这个文件，再运行 setup.sh。
 T3X_DOMAIN=$domain
@@ -297,12 +274,10 @@ COMPOSE_PROJECT_NAME=$PROJECT
 COMPOSE_FILE=$COMPOSE_FILES
 T3X_IROH_ENABLED=$iroh
 T3X_IROH_TLS_DIR=$DATA_DIR/iroh-tls
-T3X_NTFY_URL=$ntfy_url
-T3X_NTFY_ENABLED=$ntfy
 T3X_CADDY_CONF_DIR=$CADDY_CONF_DIR
 T3X_SITES_DIR=$SITES_DIR$host_ports_text"
 
-# What caddy/conf.sh writes: ntfy and the e-mail are the contents of files, never a compose variable.
+# Caddy reads its configuration snippets from disk for graceful reloads.
 conf_args=()
 [ "$local_trial" = 0 ] || conf_args+=(--test)
 if [ "$iroh" = 1 ]; then
@@ -310,7 +285,6 @@ if [ "$iroh" = 1 ]; then
   [ -z "$iroh_host_port" ] || conf_args+=(--iroh-host-port "$iroh_host_port")
 fi
 [ "$frps" = 0 ] || conf_args+=(--frps)
-[ "$ntfy" = 0 ] || conf_args+=(--ntfy)
 [ -z "$email" ] || conf_args+=(--email "$email")
 # The digest of what the Caddyfile reads (names and contents): the configuration directory, and the other websites'
 # *.caddy and *.options that it imports. What Caddy has loaded is recorded in this file, so that a change is noticed
@@ -347,27 +321,21 @@ conf_digest() {
 services=(registry)
 [ "$iroh" = 0 ] || services+=(iroh)
 [ "$frps" = 0 ] || services+=(frps)
-[ "$ntfy" = 0 ] || services+=(ntfy)
 
 if [ "$dry_run" = 1 ]; then
   echo "试运行：不会写任何文件，也不会启动服务。"
   echo
   echo "将写入 $DATA_DIR/.env："
   printf '%s\n' "$env_text" | sed 's/^/  /'
-  if [ "$ntfy" = 1 ] && [ ! -s "$DATA_DIR/secrets/ntfy-phone.txt" ]; then
-    echo "将创建 $DATA_DIR/secrets/ntfy-phone.txt，内容是随机密码（权限 0600）。"
-  fi
   echo "将写入 Caddy 的配置目录 $CADDY_CONF_DIR：$SCRIPT_DIR/caddy/conf.sh ${conf_args[*]:-}"
   echo "将运行：docker compose ${compose_args[*]} up -d --build --wait ${services[*]}"
   [ "$iroh" = 1 ] || echo "如有 iroh 中继容器，将停止并删除该容器。"
   [ "$frps" = 1 ] || echo "如有旧版 frps 容器，将停止并删除该容器。"
-  [ "$ntfy" = 1 ] || echo "将停止并删除已有的推送服务器容器（数据卷保留）。"
   if [ "$recreate_caddy" = 1 ]; then
     echo "将运行：docker compose ${compose_args[*]} up -d --wait caddy（定义变了才重建；配置内容变了就重载）"
   else
     echo "将运行：docker compose ${compose_args[*]} up -d --wait --no-recreate caddy（Caddy 已经在跑时不重建它；配置内容变了就重载）"
   fi
-  [ "$ntfy" = 1 ] && echo "将创建推送服务器的账号 'phone'（对 up* 只读）。"
   echo "将运行：$SCRIPT_DIR/t3x invite --kind computer"
   exit 0
 fi
@@ -376,16 +344,11 @@ command -v docker >/dev/null 2>&1 || fail "没有安装 Docker。先安装 Docke
 docker compose version >/dev/null 2>&1 || fail "缺少 Docker compose 插件：https://docs.docker.com/compose/install/"
 
 umask 077
-mkdir -p "$DATA_DIR/secrets"
+mkdir -p "$DATA_DIR"
 # Docker would create a missing bind-mount source as root.
 mkdir -p "$SITES_DIR"
 printf '%s\n' "$env_text" >"$DATA_DIR/.env"
 "$SCRIPT_DIR/caddy/conf.sh" "$CADDY_CONF_DIR" ${conf_args[@]+"${conf_args[@]}"}
-
-if [ "$ntfy" = 1 ] && [ ! -s "$DATA_DIR/secrets/ntfy-phone.txt" ]; then
-  head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n' >"$DATA_DIR/secrets/ntfy-phone.txt"
-  echo >>"$DATA_DIR/secrets/ntfy-phone.txt"
-fi
 
 echo "正在启动服务（第一次构建大约要一分钟）..."
 compose up -d --build --wait "${services[@]}"
@@ -396,13 +359,6 @@ if [ "$frps" = 0 ] && [ -n "$(compose --profile frps ps -aq frps 2>/dev/null)" ]
   compose --profile frps rm -sf frps
   echo "已停止旧版 frps。需要兼容旧版 frpc 时请重新运行 setup.sh 并加上 --frps。"
 fi
-if [ "$ntfy" = 0 ] && [ -n "$(compose --profile ntfy ps -aq ntfy 2>/dev/null)" ]; then
-  # The service is in the ntfy profile, which is off now; --profile brings it back into view just to remove it. The
-  # volumes (ntfy_data, ntfy_cache: the accounts and the cache) stay, so --ntfy later finds them again.
-  compose --profile ntfy rm -sf ntfy
-  echo "已停止并删除推送服务器的容器（数据卷 ntfy_data 和 ntfy_cache 保留，--ntfy 装回来时还在；要删掉用 docker compose --profile ntfy down -v）。"
-fi
-
 caddy_before=$(compose ps -aq caddy 2>/dev/null | head -n 1 || true)
 if [ "$recreate_caddy" = 1 ]; then
   compose up -d --wait caddy
@@ -422,7 +378,7 @@ else
     # on this server down for seconds; the old container may not even have the configuration directory. Say so.
     echo "注意：Caddy 的定义变了（镜像、挂载或环境变量），但它正在跑，没有重建，也没有重载。重建时这台 VPS 上别的网站会断几秒。要应用，选个合适的时间重新运行 ./setup.sh（参数同前）并加上 --recreate-caddy。" >&2
   elif [ "$(cat "$applied_file" 2>/dev/null || true)" != "$wanted_digest" ]; then
-    # The files changed (an upgrade, ntfy switched, an e-mail): a graceful reload, the other websites keep answering.
+    # The files changed (an upgrade, a relay change, an e-mail): a graceful reload, the other websites keep answering.
     # Caddy keeps the old configuration if the new one is refused; say so and fail instead of going on.
     echo "Caddy 的配置内容变了，正在重载（别的网站不受影响，T3 的隧道会断几秒后自动重连）..."
     if ! reload_output=$(compose exec -T caddy caddy reload --config /etc/caddy/conf/Caddyfile --adapter caddyfile 2>&1); then
@@ -431,17 +387,6 @@ else
     fi
     printf '%s\n' "$wanted_digest" >"$applied_file"
   fi
-fi
-
-if [ "$ntfy" = 1 ]; then
-  ntfy_password=$(tr -d '\n' <"$DATA_DIR/secrets/ntfy-phone.txt")
-  # Read the whole list first: under pipefail, `grep -q` stopping at the first line can kill `docker compose exec` with
-  # SIGPIPE, and an existing account would look missing (the add then fails).
-  ntfy_users=$(compose exec -T ntfy ntfy user list 2>/dev/null || true)
-  if ! grep -q '^user phone' <<<"$ntfy_users"; then
-    NTFY_PASSWORD="$ntfy_password" compose exec -T -e NTFY_PASSWORD ntfy ntfy user add phone
-  fi
-  compose exec -T ntfy ntfy access phone 'up*' read-only
 fi
 
 T3X_DATA_DIR="$DATA_DIR" T3X_COMPOSE_FILES="$COMPOSE_FILES" T3X_PROJECT="$PROJECT" "$SCRIPT_DIR/t3x" info
@@ -455,9 +400,5 @@ echo
 echo "邀请第一台电脑：在那台电脑上打开 edoc-3t 的「设置」，搜索 Your server（你的服务器），选「加入我的服务器」，粘贴下面这份邀请："
 echo
 T3X_DATA_DIR="$DATA_DIR" T3X_COMPOSE_FILES="$COMPOSE_FILES" T3X_PROJECT="$PROJECT" "$SCRIPT_DIR/t3x" invite --kind computer
-if [ "$ntfy" = 1 ]; then
-  echo
-  echo "可选 ntfy 服务已启用，可用 ./t3x ntfy 查看连接信息。"
-fi
 echo
 echo "随时可以再生成邀请：./t3x invite --kind computer   或   ./t3x invite --kind phone"

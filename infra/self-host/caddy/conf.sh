@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # 写出 Caddy 容器读的配置目录（compose 把整个目录挂进去，不是单个文件）。setup.sh、端到端测试和静态检查都用它。
 #
-#   caddy/conf.sh <目录> [--test] [--frps] [--iroh | --iroh-qad] [--iroh-host-port 端口] [--ntfy] [--email 地址]
+#   caddy/conf.sh <目录> [--test] [--frps] [--iroh | --iroh-qad] [--iroh-host-port 端口] [--email 地址]
 #
 # 目录包括 control.caddy、vhost.caddy（默认使用内置隧道，--frps 启用兼容模式）和
-# Caddyfile（--test 用 Caddyfile.test）、ntfy.caddy（--ntfy 才有路由）、acme-email.caddy
+# Caddyfile（--test 用 Caddyfile.test）、iroh.caddy、acme-email.caddy
 # （有 --email 才有 email 一行）。开关在这些文件的内容里，不在 compose 的环境变量里：环境变量变了 Caddy 的定义就变了，
 # 就得重建它；文件变了只需要重载。每个文件先写临时文件再 mv，换掉的是文件，不是目录。
 set -euo pipefail
@@ -12,7 +12,6 @@ set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 dest=""
 test_mode=0
-ntfy=0
 frps=0
 iroh=0
 iroh_upstream=iroh:3340
@@ -30,13 +29,12 @@ while [ $# -gt 0 ]; do
         { echo "--iroh-host-port 需要一个有效的端口" >&2; exit 1; }
       iroh_upstream="127.0.0.1:$2"
       shift 2 ;;
-    --ntfy) ntfy=1; shift ;;
     --email) [ $# -ge 2 ] || { echo "--email 需要一个值" >&2; exit 1; }; email=$2; shift 2 ;;
     -*) echo "未知参数：$1" >&2; exit 1 ;;
     *) [ -z "$dest" ] || { echo "只能给一个目录" >&2; exit 1; }; dest=$1; shift ;;
   esac
 done
-[ -n "$dest" ] || { echo "用法：caddy/conf.sh <目录> [--test] [--frps] [--iroh | --iroh-qad] [--iroh-host-port 端口] [--ntfy] [--email 地址]" >&2; exit 1; }
+[ -n "$dest" ] || { echo "用法：caddy/conf.sh <目录> [--test] [--frps] [--iroh | --iroh-qad] [--iroh-host-port 端口] [--email 地址]" >&2; exit 1; }
 if [ -n "$email" ] && [[ ! $email =~ $email_pattern ]]; then
   echo "邮箱必须是一个普通的邮箱地址" >&2
   exit 1
@@ -91,7 +89,6 @@ reverse_proxy $upstream {
   header_up X-T3x-Client-IP {remote_host}
 }
 VHOST
-if [ "$ntfy" = 1 ]; then put ntfy.caddy <"$here/caddy/ntfy.caddy"; else put ntfy.caddy <"$here/caddy/ntfy-off.caddy"; fi
 if [ -n "$email" ]; then
   printf 'email %s\n' "$email" | put acme-email.caddy
 else

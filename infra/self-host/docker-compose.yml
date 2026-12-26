@@ -4,7 +4,6 @@
 #   iroh      native peer relay on the registry origin (new installations; --no-iroh to disable)
 #   frps      optional compatibility profile for old frpc clients (--frps)
 #   caddy     terminates TLS on 80/443 and gets certificates for your domain and each computer's subdomain
-#   ntfy      optional push server for the phone (profile "ntfy"; enable explicitly with --ntfy)
 #
 # Only Caddy publishes ports here. The optional QAD overlay adds a UDP port.
 # Every image is pinned to a version and a digest; upgrade them together and re-run the tests.
@@ -26,8 +25,6 @@ services:
     environment:
       T3X_PUBLIC_ORIGIN: ${T3X_PUBLIC_ORIGIN:?run setup.sh first}
       T3X_IROH_ENABLED: ${T3X_IROH_ENABLED:-0}
-      # 1 when the push server is installed: only then does the certificate question say yes to ntfy.<domain>.
-      T3X_NTFY_ENABLED: ${T3X_NTFY_ENABLED:-0}
     volumes:
       - registry_data:/data
     expose:
@@ -89,7 +86,7 @@ services:
         condition: service_healthy
     # Everything that decides what Caddy does is in files, and the files are in directories: a single-file mount keeps the
     # old inode when the file is replaced (git pull, mv), while a directory shows the new file, so `caddy reload` is
-    # enough. No environment variable or mount here may depend on a switch (ntfy on or off, an e-mail), or flipping
+    # enough. No environment variable or mount here may depend on a switch (the relay mode or an e-mail), or flipping
     # it would change this definition and need the container recreated, which takes every other website down for seconds.
     command: ["caddy", "run", "--config", "/etc/caddy/conf/Caddyfile", "--adapter", "caddyfile"]
     environment:
@@ -105,20 +102,6 @@ services:
       - caddy_data:/data
       - caddy_config:/config
 
-  ntfy:
-    profiles: ["ntfy"]
-    image: binwiederhier/ntfy:v2.36.0@sha256:fb48c413eb11d50339962b5d62cddce0f800e7f77c626d638a7c20cb7e9c4465
-    restart: unless-stopped
-    command: ["serve"]
-    environment:
-      NTFY_BASE_URL: ${T3X_NTFY_URL:-https://ntfy.invalid}
-    volumes:
-      - ./ntfy/server.yml:/etc/ntfy/server.yml:ro
-      - ntfy_cache:/var/cache/ntfy
-      - ntfy_data:/var/lib/ntfy
-    expose:
-      - "80"
-
 configs:
   iroh_relay:
     content: |
@@ -132,5 +115,3 @@ volumes:
   registry_data:
   caddy_data:
   caddy_config:
-  ntfy_cache:
-  ntfy_data:

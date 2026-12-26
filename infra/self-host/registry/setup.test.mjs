@@ -40,8 +40,7 @@ function setup(args, { files, os, project, composeWorks, sitesDir, env = {}, bef
   const bin = NodePath.join(dir, "bin");
   if (composeWorks) {
     // `true`: `up` fails and stops setup.sh after it wrote .env. "all": every call succeeds. "stateful": files in the test
-    // directory stand for containers (caddy-id, ntfy-id), Caddy's definition hash (hash), a refused reload (reload-fails)
-    // and ntfy's account (ntfy-phone; its list is longer than a pipe holds, like a real one that a reader leaves early).
+    // directory stand for the Caddy container, its definition hash and a refused reload.
     const fake = {
       all: `#!/bin/sh\necho "$@" >> '${dir}/docker-calls'\nexit 0\n`,
       stateful: `#!/bin/sh
@@ -49,13 +48,8 @@ D='${dir}'
 echo "$@" >> "$D/docker-calls"
 case "$*" in
   *" ps -aq caddy"*) [ -f "$D/caddy-id" ] && cat "$D/caddy-id"; exit 0 ;;
-  *" ps -aq ntfy"*) [ -f "$D/ntfy-id" ] && cat "$D/ntfy-id"; exit 0 ;;
   *" up "*" caddy") if [ ! -f "$D/caddy-id" ]; then echo caddy-1 > "$D/caddy-id"; cat "$D/hash" > "$D/caddy-hash" 2>/dev/null || : > "$D/caddy-hash"; fi; exit 0 ;;
-  *" up "*" ntfy") echo ntfy-1 > "$D/ntfy-id"; exit 0 ;;
-  *" rm -sf ntfy"*) rm -f "$D/ntfy-id"; exit 0 ;;
   *"caddy reload"*) if [ -f "$D/reload-fails" ]; then echo "reload refused: boom" >&2; exit 1; fi; exit 0 ;;
-  *"ntfy user list"*) [ -f "$D/ntfy-phone" ] || exit 0; echo "user phone (role: user, tier: none)"; i=0; while [ $i -lt 20000 ]; do echo "- read-only access to topic up*"; i=$((i + 1)); done; exit 0 ;;
-  *"ntfy user add phone"*) if [ -f "$D/ntfy-phone" ]; then echo "user phone already exists" >&2; exit 1; fi; : > "$D/ntfy-phone"; exit 0 ;;
   *"config --hash caddy"*) echo "caddy HASH-$(cat "$D/hash" 2>/dev/null)"; exit 0 ;;
   "inspect "*) echo "HASH-$(cat "$D/caddy-hash" 2>/dev/null)"; exit 0 ;;
 esac
@@ -170,7 +164,6 @@ if (hasBash) {
       assert.match(production.env, /^COMPOSE_PROFILES=iroh$/m);
       assert.match(production.env, /^T3X_IROH_ENABLED=1$/m);
       assert.match(confFile(production, "iroh.caddy"), /@iroh path \/relay \/ping/);
-      assert.match(production.env, /^T3X_NTFY_ENABLED=0$/m);
       assert.doesNotMatch(confFile(production, "control.caddy"), /frps/);
       assert.match(confFile(production, "vhost.caddy"), /registry:8083/);
       assert.match(confFile(production, "vhost.caddy"), /header_up X-T3x-Client-IP/);
@@ -265,7 +258,7 @@ if (hasBash) {
           os: "Linux",
           composeWorks: true,
           sitesDir: join(dir, "srv-sites"),
-          env: { T3X_HOST_REGISTRY_PORT: "28080", T3X_HOST_NTFY_PORT: "28090" },
+          env: { T3X_HOST_REGISTRY_PORT: "28080", T3X_HOST_ROUTER_PORT: "28090" },
         });
 
       it("writes the host ports it uses into .env, and only with the host-network override", () => {
@@ -274,7 +267,7 @@ if (hasBash) {
         assert.match(first.env, /^T3X_HOST_ASK_PORT=17082$/m);
         assert.match(first.env, /^T3X_HOST_IROH_PORT=17084$/m);
         assert.match(confFile(first, "iroh.caddy"), /reverse_proxy 127\.0\.0\.1:17084/);
-        assert.match(first.env, /^T3X_HOST_NTFY_PORT=28090$/m);
+        assert.match(first.env, /^T3X_HOST_ROUTER_PORT=28090$/m);
         const standard = setup(args, {
           files: "docker-compose.yml",
           os: "Linux",
@@ -316,6 +309,7 @@ if (hasBash) {
         assert.match(again.env, new RegExp(`^COMPOSE_FILE=${HOST.replaceAll(".", "\\.")}$`, "m"));
         assert.match(again.env, new RegExp(`^T3X_SITES_DIR=${SELF_HOST}/sites$`, "m"));
         assert.match(again.env, /^T3X_HOST_REGISTRY_PORT=17080$/m);
+        assert.doesNotMatch(again.env, /ntfy/i);
         assert.equal(again.stderr.includes("提示"), false, again.stderr);
       });
 
@@ -327,7 +321,7 @@ if (hasBash) {
           env: { T3X_HOST_REGISTRY_PORT: "29080" },
         });
         assert.match(again.env, /^T3X_HOST_REGISTRY_PORT=29080$/m);
-        assert.match(again.env, /^T3X_HOST_NTFY_PORT=28090$/m);
+        assert.match(again.env, /^T3X_HOST_ROUTER_PORT=28090$/m);
         assert.match(again.stderr, /T3X_HOST_REGISTRY_PORT.*29080.*28080/);
         const standard = setup(args, {
           files: "docker-compose.yml",
@@ -371,7 +365,7 @@ if (hasBash) {
         "T3X_DOMAIN=t3.example.com",
         "T3X_PUBLIC_ORIGIN=https://t3.example.com",
         "ACME_EMAIL=",
-        "COMPOSE_PROFILES=ntfy",
+        "COMPOSE_PROFILES=",
         "COMPOSE_PROJECT_NAME=t3x",
         `COMPOSE_FILE=${HOST}`,
         `T3X_SITES_DIR=${join(dir, "srv-sites")}`,
@@ -385,7 +379,7 @@ if (hasBash) {
       ["a trailing comment", () => base().replace(HOST, `${HOST} # kept`), /第 6 行看不懂/],
       ["a quoted value", () => base().replace(HOST, `"${HOST}"`), /第 6 行看不懂/],
       ["a key twice", () => base("COMPOSE_PROJECT_NAME=other"), /COMPOSE_PROJECT_NAME 出现了两次/],
-      ["spaces around the equals sign", () => base("T3X_NTFY_ENABLED = 1"), /看不懂/],
+      ["spaces around the equals sign", () => base("T3X_IROH_ENABLED = 1"), /看不懂/],
     ]) {
       it(`refuses an old .env with ${what}, and leaves it as it was`, () => {
         const text = makeText();
@@ -432,25 +426,17 @@ if (hasBash) {
       });
     }
 
-    it("keeps --no-ntfy and the e-mail when they are not given again, and takes them when they are", () => {
-      const first = setup([...args, "--no-ntfy", "--email", "you@example.com"], {
+    it("remembers the ACME e-mail until an explicit removal", () => {
+      const first = setup([...args, "--email", "you@example.com"], {
         os: "Linux",
         composeWorks: true,
       });
-      assert.match(first.env, /^T3X_NTFY_ENABLED=0$/m);
       assert.match(first.env, /^COMPOSE_PROFILES=iroh$/m);
       const again = setup(args, { os: "Linux", composeWorks: true });
       assert.equal(again.env, first.env);
       assert.equal(again.stderr.includes("提示"), false, again.stderr);
       const dry = setup([...args, "--dry-run"], { os: "Linux" });
       assert.match(dry.stdout, /^ {2}ACME_EMAIL=you@example\.com$/m);
-      assert.doesNotMatch(dry.stdout, /ntfy-phone/);
-      // Given again: the new value wins, with a note.
-      const ntfyBack = setup([...args, "--ntfy"], { os: "Linux", composeWorks: true });
-      assert.match(ntfyBack.env, /^T3X_NTFY_ENABLED=1$/m);
-      assert.match(ntfyBack.env, /^COMPOSE_PROFILES=iroh,ntfy$/m);
-      assert.match(ntfyBack.env, /^ACME_EMAIL=you@example\.com$/m);
-      assert.match(ntfyBack.stderr, /推送服务器/);
       for (const removal of [["--no-email"], ["--email", ""]]) {
         const removed = setup([...args, ...removal], { os: "Linux", composeWorks: true });
         assert.match(removed.env, /^ACME_EMAIL=$/m, removal.join(" "));
@@ -459,11 +445,22 @@ if (hasBash) {
       }
     });
 
-    it("knows from an old .env without T3X_NTFY_ENABLED that the push server was left out", () => {
-      const old = base().replace("COMPOSE_PROFILES=ntfy", "COMPOSE_PROFILES=");
-      const result = setup(args, { os: "Linux", composeWorks: true, before: withEnv(old) });
-      assert.match(result.env, /^T3X_NTFY_ENABLED=0$/m);
-      assert.match(confFile(result, "ntfy.caddy"), /no ntfy\.<domain> site/);
+    it("retires the old push profile without removing credentials or volumes", () => {
+      const before = (data) => {
+        withEnv(base("T3X_NTFY_ENABLED=1").replace("COMPOSE_PROFILES=", "COMPOSE_PROFILES=ntfy"))(
+          data,
+        );
+        NodeFS.mkdirSync(join(data, "secrets"));
+        writeFileSync(join(data, "secrets", "ntfy-phone.txt"), "kept");
+      };
+      const result = setup(args, { os: "Linux", composeWorks: "stateful", before });
+      assert.equal(result.status, 0, result.stderr);
+      assert.doesNotMatch(result.env, /ntfy/i);
+      assert.equal(
+        NodeFS.readFileSync(join(result.dataDir, "secrets", "ntfy-phone.txt"), "utf8"),
+        "kept",
+      );
+      assert.doesNotMatch(NodeFS.readFileSync(join(dir, "docker-calls"), "utf8"), /ntfy|down -v/);
     });
 
     it("keeps the project name the install used", () => {
@@ -474,15 +471,6 @@ if (hasBash) {
       const bad = setup(args, { os: "Linux", project: "Not Valid" });
       assert.equal(bad.status, 1);
       assert.match(bad.stderr, /T3X_PROJECT/);
-    });
-
-    it("does not say it will create the ntfy password when the file is already there", () => {
-      const without = setup([...args, "--ntfy", "--dry-run"], { os: "Linux" });
-      assert.match(without.stdout, /将创建 .*ntfy-phone\.txt/);
-      NodeFS.mkdirSync(join(without.dataDir, "secrets"));
-      writeFileSync(join(without.dataDir, "secrets", "ntfy-phone.txt"), "already-there\n");
-      const withSecret = setup([...args, "--ntfy", "--dry-run"], { os: "Linux" });
-      assert.doesNotMatch(withSecret.stdout, /将创建 .*ntfy-phone\.txt/);
     });
 
     it("brings the services up without Caddy first, and Caddy on its own without recreating it", () => {
@@ -501,7 +489,7 @@ if (hasBash) {
         "up -d --wait caddy",
       ]);
       rmSync(join(dir, "docker-calls"));
-      assert.deepEqual(ups(run(["--frps", "--no-ntfy"])), [
+      assert.deepEqual(ups(run(["--frps"])), [
         "up -d --build --wait registry iroh frps",
         "up -d --wait --no-recreate caddy",
       ]);
@@ -523,19 +511,14 @@ if (hasBash) {
         result.env,
         new RegExp(`^T3X_CADDY_CONF_DIR=${result.dataDir}/caddy-conf$`, "m"),
       );
-      assert.doesNotMatch(result.env, /T3X_NTFY_SITE|T3X_ACME_EMAIL_CONF/);
+      assert.doesNotMatch(result.env, /T3X_ACME_EMAIL_CONF/);
       assert.deepEqual(readdirSync(join(result.dataDir, "caddy-conf")).toSorted(), [
         "Caddyfile",
         "acme-email.caddy",
         "control.caddy",
         "iroh.caddy",
-        "ntfy.caddy",
         "vhost.caddy",
       ]);
-      assert.equal(
-        confFile(result, "ntfy.caddy"),
-        NodeFS.readFileSync(join(SELF_HOST, "caddy/ntfy-off.caddy"), "utf8"),
-      );
       // A local trial gets Caddyfile.test in the same place.
       rmSync(join(dir, "data"), { recursive: true });
       const trial = setup(["--domain", "t3.localhost", "--dry-run"], { files: TRIAL, os: "Linux" });
@@ -593,14 +576,6 @@ if (hasBash) {
         1,
         "a new *.options file is imported too",
       );
-    });
-
-    it("finds the push server's account on a rerun, even when the list is read only up to its first line", () => {
-      assert.equal(run(["--ntfy"]).status, 0);
-      rmSync(join(dir, "docker-calls"));
-      const again = run();
-      assert.equal(again.status, 0, again.stderr);
-      assert.equal(calls(again, /ntfy user add/).length, 0);
     });
 
     it("reports a refused reload as it is, exits non-zero, and tries again on the next run", () => {
@@ -678,86 +653,28 @@ if (hasBash) {
       assert.doesNotMatch(confFile(standard, "iroh.caddy"), /tls_server_name/);
     });
 
-    it("keeps the opt-in legacy tunnel until --no-frps, independently of --ntfy", () => {
-      const on = run(["--frps", "--ntfy"]);
+    it("keeps the opt-in legacy tunnel until --no-frps", () => {
+      const on = run(["--frps"]);
       assert.equal(on.status, 0, on.stderr);
-      assert.match(on.env, /^COMPOSE_PROFILES=iroh,frps,ntfy$/m);
+      assert.match(on.env, /^COMPOSE_PROFILES=iroh,frps$/m);
       assert.match(confFile(on, "control.caddy"), /frps:7000/);
       assert.match(confFile(on, "vhost.caddy"), /frps:8080/);
       const again = run();
       assert.equal(again.env, on.env);
       const off = run(["--no-frps"]);
-      assert.match(off.env, /^COMPOSE_PROFILES=iroh,ntfy$/m);
+      assert.match(off.env, /^COMPOSE_PROFILES=iroh$/m);
       assert.doesNotMatch(confFile(off, "control.caddy"), /frps/);
       assert.match(confFile(off, "vhost.caddy"), /registry:8083/);
       assert.equal(reloads(off).length, 1);
     });
 
-    it("--no-ntfy removes the ntfy container, changes the route by reload, and keeps the data volumes; --ntfy brings both back", () => {
-      const on = run(["--ntfy"]);
-      assert.match(confFile(on, "ntfy.caddy"), /reverse_proxy/);
-      assert.ok(NodeFS.existsSync(join(dir, "ntfy-id")), "ntfy is running");
-      rmSync(join(dir, "docker-calls"));
-      const off = run(["--no-ntfy"]);
-      assert.equal(off.status, 0, off.stderr);
-      assert.equal(NodeFS.existsSync(join(dir, "ntfy-id")), false, "the container is gone");
-      assert.equal(calls(off, /--profile ntfy rm -sf ntfy$/).length, 1);
-      assert.deepEqual(calls(off, / (?:down|volume|--volumes)\b| rm\b.* -[a-z]*v/), []);
-      assert.doesNotMatch(confFile(off, "ntfy.caddy"), /reverse_proxy/);
-      assert.equal(reloads(off).length, 1);
-      assert.match(off.stdout, /数据卷 ntfy_data 和 ntfy_cache 保留/);
-      rmSync(join(dir, "docker-calls"));
-      const back = run(["--ntfy"]);
-      assert.ok(NodeFS.existsSync(join(dir, "ntfy-id")), "the container is back");
-      assert.match(confFile(back, "ntfy.caddy"), /reverse_proxy/);
-      assert.equal(reloads(back).length, 1);
-      assert.equal(calls(back, /rm -sf/).length, 0);
-    });
-
-    it("refuses an old .env whose T3X_NTFY_ENABLED is neither 0 nor 1, before it creates anything", () => {
-      const text = [
-        "T3X_DOMAIN=t3.example.com",
-        "COMPOSE_PROFILES=ntfy",
-        "T3X_NTFY_ENABLED=garbage",
-        "",
-      ].join("\n");
-      for (const flags of [[], ["--no-ntfy"]]) {
-        const result = setup([...args, ...flags], {
-          os: "Linux",
-          composeWorks: "stateful",
-          before: (data) => writeFileSync(join(data, ".env"), text),
-        });
-        assert.equal(result.status, 1, flags.join(" "));
-        assert.match(result.stderr, /T3X_NTFY_ENABLED 是「garbage」，只能是 0 或 1/);
-        assert.equal(result.env, text);
-        assert.deepEqual(result.written, [".env"]);
-      }
-    });
-
-    it("takes an empty T3X_NTFY_ENABLED from COMPOSE_PROFILES", () => {
-      const make = (profiles) => (data) =>
-        writeFileSync(
-          join(data, ".env"),
-          `T3X_DOMAIN=t3.example.com\nCOMPOSE_PROFILES=${profiles}\nT3X_NTFY_ENABLED=\n`,
-        );
-      assert.match(
-        setup(args, { os: "Linux", composeWorks: "stateful", before: make("ntfy") }).env,
-        /^T3X_NTFY_ENABLED=1$/m,
-      );
-      rmSync(join(dir, "data"), { recursive: true });
-      assert.match(
-        setup(args, { os: "Linux", composeWorks: "stateful", before: make("") }).env,
-        /^T3X_NTFY_ENABLED=0$/m,
-      );
-    });
-
-    it("refuses another domain before it creates secrets, the sites directory or the configuration directory", () => {
+    it("refuses another domain before it creates the sites directory or the configuration directory", () => {
       const result = setup(["--domain", "other.example.com"], {
         os: "Linux",
         composeWorks: "stateful",
         sitesDir: join(dir, "new-sites"),
         before: (data) =>
-          writeFileSync(join(data, ".env"), "T3X_DOMAIN=t3.example.com\nCOMPOSE_PROFILES=ntfy\n"),
+          writeFileSync(join(data, ".env"), "T3X_DOMAIN=t3.example.com\nCOMPOSE_PROFILES=\n"),
       });
       assert.equal(result.status, 1);
       assert.match(result.stderr, /已经是为 't3\.example\.com' 装好的/);

@@ -1,0 +1,8 @@
+<resources>
+  <string name="edoc_channel">自建服务通知</string>
+  <string name="edoc_listening">正在接收智能体通知</string>
+  <string name="edoc_approval">需要审批</string>
+  <string name="edoc_input">等待输入</string>
+  <string name="edoc_completed">任务已完成</string>
+  <string name="edoc_failed">任务失败</string>
+</resources>

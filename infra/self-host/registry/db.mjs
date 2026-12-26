@@ -57,6 +57,23 @@ CREATE TABLE IF NOT EXISTS iroh_endpoints (
   device_id TEXT PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
   endpoint_id TEXT UNIQUE NOT NULL CHECK (length(endpoint_id) = 64 AND endpoint_id NOT GLOB '*[^0-9a-f]*')
 ) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS notification_subscriptions (
+  phone TEXT PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
+  digest TEXT NOT NULL UNIQUE,
+  active INTEGER NOT NULL,
+  cursor INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS notification_events (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  phone TEXT NOT NULL REFERENCES notification_subscriptions(phone) ON DELETE CASCADE,
+  sender TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+  event_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  thread TEXT NOT NULL,
+  created INTEGER NOT NULL,
+  UNIQUE(phone,sender,event_id)
+);
+CREATE INDEX IF NOT EXISTS notification_inbox ON notification_events(phone,seq);
 CREATE TABLE IF NOT EXISTS invites (
   id TEXT PRIMARY KEY,
   secret_hash TEXT NOT NULL,
@@ -309,6 +326,80 @@ export class Store {
     );
   }
 
+  subscribePhone(id, digest, now) {
+    if (!digest) return this.q("DELETE FROM notification_subscriptions WHERE phone = ?").run(id);
+    this.q(`INSERT INTO notification_subscriptions(phone,digest,active) VALUES(?,?,?)
+      ON CONFLICT(phone) DO UPDATE SET digest=excluded.digest,active=excluded.active`).run(
+      id,
+      digest,
+      now,
+    );
+  }
+
+  notificationPhones(sender, now) {
+    if (sender.kind !== "computer") return new Set();
+    return new Set(
+      this.q("SELECT phone FROM notification_subscriptions WHERE active > ?")
+        .all(now - 86400)
+        .map(({ phone }) => phone)
+        .filter((id) => isVisibleTo(sender, id)),
+    );
+  }
+
+  queueNotifications(sender, event, now) {
+    const phones = this.notificationPhones(sender, now);
+    this.writeTx(() => {
+      for (const phone of phones) {
+        this.q(`INSERT OR IGNORE INTO notification_events(phone,sender,event_id,kind,thread,created)
+          VALUES(?,?,?,?,?,?)`).run(phone, sender.id, event.id, event.kind, event.threadId, now);
+        this.q(`DELETE FROM notification_events WHERE phone=? AND seq IN
+          (SELECT seq FROM notification_events WHERE phone=? ORDER BY seq DESC LIMIT -1 OFFSET 128)`).run(
+          phone,
+          phone,
+        );
+      }
+    });
+    return phones;
+  }
+
+  notificationInbox(digest, after, now) {
+    const sub = this.q(
+      "SELECT phone,cursor,active FROM notification_subscriptions WHERE digest=? AND active>?",
+    ).get(digest, now - 86400);
+    if (!sub) return null;
+    // An acknowledgement advances only this phone's own cursor. Keep recent rows for deduplication.
+    if (
+      after > sub.cursor &&
+      this.q("SELECT 1 FROM notification_events WHERE phone=? AND seq=?").get(sub.phone, after)
+    ) {
+      sub.cursor = after;
+      this.q("UPDATE notification_subscriptions SET cursor=?,active=? WHERE phone=?").run(
+        after,
+        now,
+        sub.phone,
+      );
+    } else if (now - sub.active >= 60) {
+      this.q("UPDATE notification_subscriptions SET active=? WHERE phone=?").run(now, sub.phone);
+    }
+    const events = [];
+    for (const row of this.q(
+      "SELECT * FROM notification_events WHERE phone=? AND seq>? AND created>? ORDER BY seq",
+    ).all(sub.phone, sub.cursor, now - 3600)) {
+      const device = this.getDevice(row.sender);
+      if (device && isVisibleTo(device, sub.phone)) {
+        events.push({
+          seq: row.seq,
+          kind: row.kind,
+          threadId: row.thread,
+          environmentId: device.environmentId,
+          computer: device.name,
+        });
+        if (events.length === 16) break;
+      }
+    }
+    return { phone: sub.phone, events };
+  }
+
   hasRegisteredSubdomain(label) {
     return this.q("SELECT 1 AS found FROM devices WHERE subdomain = ?").get(label) !== undefined;
   }
@@ -385,6 +476,8 @@ export class Store {
 
   /** Expired `seen_jti` rows and invites that expired more than a day ago. */
   purge(now) {
+    this.q("DELETE FROM notification_events WHERE created <= ?").run(now - 3600);
+    this.q("DELETE FROM notification_subscriptions WHERE active <= ?").run(now - 86400);
     return this.writeTx(() => ({
       jti: Number(this.q("DELETE FROM seen_jti WHERE exp < ?").run(now).changes),
       invites: Number(
@@ -563,6 +656,13 @@ export class Store {
         JSON.stringify(next.deviceIds),
         id,
       );
+      for (const { phone } of this.q(
+        "SELECT DISTINCT phone FROM notification_events WHERE sender=?",
+      ).all(id)) {
+        if (!isVisibleTo({ ...device, visibility: next }, phone)) {
+          this.q("DELETE FROM notification_events WHERE sender=? AND phone=?").run(id, phone);
+        }
+      }
       return this.bumpRev();
     });
   }

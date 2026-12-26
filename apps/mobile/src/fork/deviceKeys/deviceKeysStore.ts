@@ -10,6 +10,7 @@ import * as SecureStore from "expo-secure-store";
 import { useSyncExternalStore } from "react";
 
 import { connectionAtomRuntime } from "../../connection/runtime";
+import { deviceNotifications } from "../../features/agent-awareness/androidNotifications";
 import { appAtomRegistry } from "../../state/atom-registry";
 import type { SecretStore } from "./deviceKey";
 import { mobileIroh } from "./deviceIroh";
@@ -34,6 +35,7 @@ const deviceSecretStore: SecretStore = {
 export const deviceSync = createDeviceSync({
   store: deviceSecretStore,
   iroh: mobileIroh,
+  notifications: deviceNotifications,
   registry: {
     // expo/fetch, not the global one: React Native's follows redirects whatever `redirect` says, and
     // a redirected request would carry the signed proof or the invite to another host. expo/fetch

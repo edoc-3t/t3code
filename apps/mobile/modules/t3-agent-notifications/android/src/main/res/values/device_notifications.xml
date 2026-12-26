@@ -1,0 +1,8 @@
+<resources>
+  <string name="edoc_channel">Server notifications</string>
+  <string name="edoc_listening">Listening for agent updates</string>
+  <string name="edoc_approval">Approval required</string>
+  <string name="edoc_input">Waiting for input</string>
+  <string name="edoc_completed">Task completed</string>
+  <string name="edoc_failed">Task failed</string>
+</resources>
