@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { LocalVisibilityMark } from "../../fork/VisibilityMark";
 import { connectionStatusTitle } from "@t3tools/client-runtime/connection";
 import type { PeerLinkHealth } from "@t3tools/client-runtime/state/peerLinks";
 import { AuthMcpClientAccess } from "@t3tools/contracts/auth";
@@ -799,6 +800,7 @@ function NodeDetails({
             subtitle={
               <>
                 <EnvironmentTransportLabel environment={environment} />
+                <LocalVisibilityMark environmentId={environment.environmentId} />
                 {" · "}
                 {connectionStatusTitle(environment.connection, m)}
                 {environment.serverConfig

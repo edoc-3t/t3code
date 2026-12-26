@@ -2,10 +2,22 @@ import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ENVIRONMENT_NAME_MAX_LENGTH } from "@t3tools/contracts/environment";
 import type { ServerConfig } from "@t3tools/contracts/server";
+import { DeviceKeysError, type DevicesStatus } from "@t3tools/contracts/forkDeviceKeys";
+import { managedDeviceEnvironment } from "@t3tools/client-runtime/fork/deviceKeys/DeviceKeyAuthorization";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { useAtomValue } from "@effect/atom-react";
+import * as Option from "effect/Option";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as Schema from "effect/Schema";
 import { useRef, useState } from "react";
-import { T, useGT } from "gt-react";
+import { T, useGT, msg, useMessages } from "gt-react";
 
 import { useUpdateEnvironmentSettings } from "~/hooks/useSettings";
+import { describeDevicesError, limitDeviceName } from "~/fork/deviceKeysLogic";
+import { devicesCommands, devicesStatus, refreshDevicesStatus } from "~/fork/deviceKeysStore";
+import { useAtomCommand } from "~/state/use-atom-command";
+import { useEnvironment, usePrimaryEnvironmentId } from "~/state/environments";
 import { useEnvironmentScope } from "~/state/session";
 import { Button } from "../ui/button";
 import {
@@ -19,6 +31,9 @@ import {
 } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Label } from "../ui/label";
+
+const isDeviceKeysError = Schema.is(DeviceKeysError);
+const noDeviceStatus = Atom.make(AsyncResult.initial<DevicesStatus>());
 
 interface RenameEnvironmentTarget {
   readonly environmentId: EnvironmentId;
@@ -39,6 +54,26 @@ function RenameEnvironmentForm({
   const gt = useGT();
   const { environmentId, serverConfig } = target;
   const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
+  // fork: a computer from your server takes its name through your server, so a refusal is seen here.
+  const t = useMessages();
+  const entry = useEnvironment(environmentId)?.entry;
+  const hosted = entry === undefined ? null : managedDeviceEnvironment(entry);
+  const primaryId = usePrimaryEnvironmentId();
+  const status = Option.getOrNull(
+    AsyncResult.value(
+      useAtomValue(
+        window.desktopBridge && primaryId !== null
+          ? devicesStatus({ environmentId: primaryId, input: {} })
+          : noDeviceStatus,
+      ),
+    ),
+  );
+  const renameEverywhere = useAtomCommand(devicesCommands.renameEverywhere, {
+    reportFailure: false,
+  });
+  const resetName = useAtomCommand(devicesCommands.resetName, { reportFailure: false });
+  const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const blocked =
     serverConfig === null
       ? gt`Connect to this environment to rename it.`
@@ -53,16 +88,73 @@ function RenameEnvironmentForm({
   const [saving, setSaving] = useState(false);
   const updateSettings = useUpdateEnvironmentSettings(environmentId);
   const trimmed = name.trim();
+  // The registry takes at most 40 characters; a hosted computer's name always reaches it.
+  const managedName =
+    hosted !== null || (environmentId === primaryId && status?.state === "joined");
   const canSave =
     !saving &&
     blocked === null &&
+    notice === null &&
     trimmed !== target.label &&
-    trimmed.length <= ENVIRONMENT_NAME_MAX_LENGTH;
+    (managedName
+      ? limitDeviceName(trimmed) === trimmed
+      : trimmed.length <= ENVIRONMENT_NAME_MAX_LENGTH);
+
+  /** Renames through your server when this is one of its computers; null means "not that". */
+  const saveViaServer = async (): Promise<"saved" | "pending" | "fallback" | "failed"> => {
+    const joined = status !== null && status.state === "joined" ? status : null;
+    if (primaryId === null || joined === null) return "fallback";
+    const deviceId =
+      hosted !== null ? hosted.deviceId : environmentId === primaryId ? joined.deviceId : null;
+    if (deviceId === null) return "fallback";
+    // Only this server's own computer can go back to its system name from here.
+    if (trimmed === "" && hosted !== null) return "fallback";
+    const result =
+      trimmed === ""
+        ? await resetName({ environmentId: primaryId, input: { deviceId } })
+        : await renameEverywhere({ environmentId: primaryId, input: { deviceId, name: trimmed } });
+    if (result._tag === "Success") {
+      refreshDevicesStatus(primaryId);
+      return result.value.environment === "pending" ? "pending" : "saved";
+    }
+    const cause = squashAtomCommandFailure(result);
+    if (
+      isDeviceKeysError(cause) &&
+      (cause.reason === "not_joined" || cause.reason === "not_local_owner")
+    ) {
+      return "fallback";
+    }
+    setError(
+      isDeviceKeysError(cause)
+        ? describeDevicesError(t, cause)
+        : t(msg("Something went wrong. Try again.")),
+    );
+    return "failed";
+  };
 
   const save = async () => {
     if (!canSave) return;
     const onDone = onSaveStart();
     setSaving(true);
+    setError(null);
+    if (hosted !== null || environmentId === primaryId) {
+      const outcome = await saveViaServer();
+      if (outcome === "saved") {
+        setSaving(false);
+        return onDone();
+      }
+      if (outcome === "pending") {
+        setSaving(false);
+        setNotice(
+          t(msg("Saved. That computer shows the new name once it syncs with your server.")),
+        );
+        return;
+      }
+      if (outcome === "failed") {
+        setSaving(false);
+        return;
+      }
+    }
     // An empty name gives the environment its machine's name. A failure shows its own toast.
     const saved = await new Promise<boolean>((resolve) =>
       updateSettings(
@@ -95,15 +187,25 @@ function RenameEnvironmentForm({
           <Input
             id="environment-label"
             value={name}
-            onChange={(event) =>
-              setDraft(event.target.value === target.label ? null : event.target.value)
-            }
+            onChange={(event) => {
+              const next = managedName ? limitDeviceName(event.target.value) : event.target.value;
+              setDraft(next === target.label ? null : next);
+              setNotice(null);
+              setError(null);
+            }}
             placeholder={gt`Machine name`}
-            maxLength={ENVIRONMENT_NAME_MAX_LENGTH}
+            maxLength={managedName ? undefined : ENVIRONMENT_NAME_MAX_LENGTH}
             disabled={saving || blocked !== null}
             autoFocus
           />
           {blocked !== null ? <p className="text-sm text-muted-foreground">{blocked}</p> : null}
+          {hosted !== null && blocked === null ? (
+            <p className="text-sm text-muted-foreground">
+              {t(msg("Your server and every device that uses it will show the new name."))}
+            </p>
+          ) : null}
+          {error !== null ? <p className="text-sm text-destructive">{error}</p> : null}
+          {notice !== null ? <p className="text-sm text-muted-foreground">{notice}</p> : null}
         </div>
       </DialogPanel>
       <DialogFooter>

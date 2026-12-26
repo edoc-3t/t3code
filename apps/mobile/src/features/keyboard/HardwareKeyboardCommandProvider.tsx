@@ -15,6 +15,7 @@ import {
   type ReactNode,
 } from "react";
 
+import { hostedAppUrl } from "../../lib/hostedAppUrl";
 import { copyThreadReference } from "../../lib/copyThreadReference";
 
 import {
@@ -68,6 +69,7 @@ export function HardwareKeyboardCommandProvider({
         : resolveThreadReferenceCopyTarget(
             {
               threadRef: activeThreadRef,
+              hostedAppUrl,
               title: activeThread?.title ?? "",
               pullRequests: activeThread?.pullRequests,
               linkedPullRequestUrl:

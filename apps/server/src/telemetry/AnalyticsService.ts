@@ -1,4 +1,4 @@
-// T3 ingest retains events and deduplicates retries by UUID.
+// A custom collector must deduplicate retries by UUID. There is no built-in endpoint.
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveTelemetryStatus } from "@t3tools/shared/otelEnvironment";
 import { hashTelemetryId } from "@t3tools/shared/telemetryId";
@@ -114,9 +114,7 @@ function retryDelayMs(failures: number, random: number): number {
 }
 
 const TelemetryEnvConfig = Config.all({
-  ingestHost: Config.String("T3CODE_TELEMETRY_HOST").pipe(
-    Config.withDefault("https://ingest.t3.codes"),
-  ),
+  ingestHost: Config.String("T3CODE_TELEMETRY_HOST").pipe(Config.withDefault("")),
   flushBatchSize: Config.Number("T3CODE_TELEMETRY_FLUSH_BATCH_SIZE").pipe(Config.withDefault(20)),
   maxBufferedEvents: Config.Number("T3CODE_TELEMETRY_MAX_BUFFERED_EVENTS").pipe(
     Config.withDefault(1_000),
@@ -219,6 +217,7 @@ function serverOsFromNodePlatform(platform: string): ClientOs {
 /** @public */
 export const make = Effect.gen(function* () {
   const telemetryConfig = yield* TelemetryEnvConfig;
+  const ingestHost = telemetryConfig.ingestHost.trim().replace(/\/+$/, "");
   // Desktop shell discovery updates this record in place, so it is read again for each status.
   const hostEnvironment = yield* HostProcess.Environment;
   // A managed policy can switch analytics off over the environment, never on.
@@ -235,6 +234,15 @@ export const make = Effect.gen(function* () {
   });
   const resolveStatus = (configuredTier: TelemetryTier | undefined): ServerTelemetryStatus => {
     const status = resolveTelemetryStatus({ env: hostEnvironment, configuredTier, deniedByPolicy });
+    // A saved preference or a shell setting cannot supply a missing collector.
+    if (!ingestHost && (status.effectiveTier !== "off" || !status.lockedBy)) {
+      return {
+        ...status,
+        effectiveTier: "off",
+        lockedBy: "environment",
+        lockDetail: "T3CODE_TELEMETRY_HOST",
+      };
+    }
     // A cached PATH does not establish consent from the current login shell.
     return hostEnvironment.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING === "1" &&
       status.effectiveTier !== "off"
@@ -358,7 +366,7 @@ export const make = Effect.gen(function* () {
 
   const postEvents = (tier: SendingTier, events: ReadonlyArray<BufferedAnalyticsEvent>) => {
     const installId = events[0]?.installId ?? null;
-    return HttpClientRequest.post(`${telemetryConfig.ingestHost}/v2/events`).pipe(
+    return HttpClientRequest.post(`${ingestHost}/v2/events`).pipe(
       HttpClientRequest.bodyJson({
         schemaVersion: 2,
         tier,

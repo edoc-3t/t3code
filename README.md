@@ -1,3 +1,28 @@
+# edoc-3t / T3 Code
+
+[自建部署与设备加入](infra/self-host/README.md) · [Device architecture](docs/internals/self-hosted-devices.md) · [Source builds](CONTRIBUTING.md)
+
+This fork runs the device directory and reverse tunnel on a server you control.
+The default stack consists of Caddy and a Node.js registry. There is no hosted
+account requirement, bundled tunnel binary or default analytics collector. Use
+clients built from this fork. Upstream app-store binaries do not support these invitations.
+
+For a local source build use Node 26.15.1 and pnpm 12.26.0.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm run dev:desktop --no-seed
+```
+
+The CLI can be run from source with `node apps/server/src/bin.ts devices --help`.
+See the [Android workspace](apps/mobile) for the mobile client. Device pairing
+does not require copying an upstream `.env` file.
+
+## Upstream project
+
+The following is the upstream T3 Code overview. Its download links and managed
+services refer to upstream builds.
+
 <p align="center">
   <a href="https://t3.codes">
     <img src="./assets/prod/t3-black-web-icon-192x192.png" width="80" height="80" alt="T3 Code logo" />

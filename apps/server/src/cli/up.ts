@@ -20,6 +20,7 @@ import { CLOUD_ENDPOINT_RUNTIME_CONFIG, CLOUD_LINK_REVOKED } from "../cloud/conf
 import { hasCloudPublicConfig } from "../cloud/publicConfig.ts";
 import { compareExactServiceVersions } from "../cloud/serviceProtocol.ts";
 import * as ServerConfig from "../config.ts";
+import * as PublicUrls from "../environment/PublicUrls.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
@@ -39,6 +40,8 @@ import {
 } from "./connectRequest.ts";
 import { resolveHostCliCommand } from "./invocation.ts";
 import * as CliService from "./service.ts";
+import { MEMBERSHIP_SECRET } from "../fork/deviceKeys/DeviceDirectory.ts";
+import { applyPublicUrlFlags, publicUrlFlags, type PublicUrlFlags } from "./publicUrlFlags.ts";
 import { createUpdateProgress } from "./updateProgress.ts";
 
 export const UpConnectHooks = Context.Reference<{
@@ -59,6 +62,9 @@ type Routes = Readonly<Record<Route, boolean>>;
 /** How other devices reach this machine now. */
 interface Setup {
   readonly service: BootService.BootServiceStatus;
+  /** Membership persists independently of the tunnel connection. */
+  readonly selfHosted: boolean;
+  readonly publicUrls: ReadonlyArray<string>;
   /** Null in builds without T3 Connect. Off when T3 Connect revoked the link. */
   readonly connect: boolean | null;
   /** T3 Connect revoked the link; `t3 connect` links again. */
@@ -105,6 +111,11 @@ const readSetup = Effect.fn("cli.up.read_setup")(function* () {
   const servesThisHome = service.installed && service.otherBaseDir === undefined;
   return {
     service,
+    selfHosted: Option.isSome(yield* secrets.get(MEMBERSHIP_SECRET)),
+    publicUrls: yield* PublicUrls.PublicUrls.pipe(
+      Effect.flatMap((urls) => urls.list),
+      Effect.provide(PublicUrls.layer),
+    ),
     connect,
     connectRevoked,
     lan: Option.getOrElse(lan, () => servesThisHome),
@@ -115,16 +126,21 @@ const readSetup = Effect.fn("cli.up.read_setup")(function* () {
 
 /**
  * The routes `t3 up` starts from. With no route flag it asks about every
- * route, starting a machine with no service from T3 Connect. Any route flag
+ * route unless this host already joined a self-hosted registry. Any route flag
  * means it asks nothing and keeps the routes not named as they are.
  */
 export const planRoutes = (
-  setup: { readonly installed: boolean; readonly connect: boolean | null; readonly lan: boolean },
+  setup: {
+    readonly installed: boolean;
+    readonly connect: boolean | null;
+    readonly lan: boolean;
+    readonly selfHosted?: boolean;
+  },
   flags: { readonly connect: Option.Option<boolean>; readonly lan: Option.Option<boolean> },
 ) => {
-  const ask = Option.isNone(flags.connect) && Option.isNone(flags.lan);
+  const ask = !setup.selfHosted && Option.isNone(flags.connect) && Option.isNone(flags.lan);
   const start = {
-    connect: setup.connect === true || (ask && !setup.installed && setup.connect !== null),
+    connect: setup.connect === true,
     lan: setup.lan,
   };
   return {
@@ -187,6 +203,8 @@ const formatSetup = (setup: Setup, hints: Hints) => {
           ? `installed · t3@${service.installedVersion ?? packageJson.version}`
           : "not installed",
     ],
+    ...(setup.selfHosted ? [["Your server", "joined"] as const] : []),
+    ...setup.publicUrls.map((url) => ["Public URL", url] as const),
     ...(setup.connect === null
       ? []
       : [
@@ -226,13 +244,21 @@ const formatSetup = (setup: Setup, hints: Hints) => {
   ].join("\n");
 };
 
-const formatNextSteps = (routes: Routes, serviceInstalled: boolean, hints: Hints) =>
+const formatNextSteps = (
+  routes: Routes,
+  serviceInstalled: boolean,
+  hints: Hints,
+  selfHosted = false,
+  publicUrl?: string,
+) =>
   [
     ...(routes.connect
       ? ["On your other device, sign in to T3 Connect with the same account."]
       : []),
     ...(routes.lan ? [`Run \`${hints.pair}\`. Use the code on your other device.`] : []),
-    ...(routes.connect || routes.lan
+    ...(selfHosted ? ["Check your tunnel with t3 devices tunnel status."] : []),
+    ...(publicUrl && !selfHosted ? [`Pair using \`${hints.pair} --base-url ${publicUrl}\`.`] : []),
+    ...(routes.connect || routes.lan || selfHosted || publicUrl
       ? []
       : [
           serviceInstalled
@@ -249,6 +275,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
   readonly lan: Option.Option<boolean>;
   readonly yes: boolean;
   readonly headless: boolean;
+  readonly publicUrls?: PublicUrlFlags;
 }) {
   const { baseDir } = yield* ServerConfig.ServerConfig;
   const service = yield* BootService.BootService;
@@ -279,7 +306,17 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
     connectHooks.hasCloudPublicConfig &&
     (yield* CliState.readCliDesiredCloudLink) &&
     (yield* CliState.readCliDesiredLinkMode) === "publish_only";
-  const plan = planRoutes({ ...before, installed: before.service.installed }, flags);
+  const hasPublicUrl =
+    !flags.publicUrls?.clearPublicUrls &&
+    (before.publicUrls.length > 0 || Boolean(flags.publicUrls?.publicUrl.length));
+  const plan = planRoutes(
+    {
+      ...before,
+      installed: before.service.installed,
+      selfHosted: before.selfHosted || hasPublicUrl,
+    },
+    flags,
+  );
   const interactive = !flags.yes && interactiveTerminal();
   let routes = plan.routes;
   if (plan.ask.length > 0 && interactive) {
@@ -309,7 +346,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
     });
   }
   if (routes.connect && !current.connect) yield* requireConnectAllowed;
-  if (routes.lan && !current.lan) {
+  if ((routes.lan && !current.lan) || before.selfHosted || hasPublicUrl) {
     const policy = yield* ManagedPolicy.ManagedPolicy;
     if (!ManagedLimits.allowsRemoteClients(policy)) {
       return yield* ManagedLimits.refuseRemoteClients(policy);
@@ -320,7 +357,14 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
     clearAuthorization: false,
   });
   // Nothing to run in the background, but a route left on still gets turned off.
-  if (!before.service.installed && !routes.connect && !routes.lan) {
+  if (
+    !before.service.installed &&
+    !routes.connect &&
+    !routes.lan &&
+    !before.selfHosted &&
+    !hasPublicUrl
+  ) {
+    if (flags.publicUrls) yield* applyPublicUrlFlags(flags.publicUrls);
     if (current.connect || before.connectRevoked) {
       yield* disconnect;
     }
@@ -354,6 +398,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
     if (!confirmed) return yield* Console.log("Nothing changed.");
   }
 
+  if (flags.publicUrls) yield* applyPublicUrlFlags(flags.publicUrls);
   if (routes.connect && !current.connect) {
     const linked = yield* connectHooks.linkEnvironmentForConnect({
       headless: flags.headless,
@@ -485,6 +530,8 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
       { connect: after.connect === true, lan: after.lan },
       after.service.installed,
       hints,
+      after.selfHosted,
+      after.publicUrls[0],
     )}`,
   );
 });
@@ -505,25 +552,32 @@ export const upCommand = Command.make("up", {
   ),
   yes: Flag.Boolean("yes").pipe(
     Flag.withDescription(
-      "Ask nothing. Keep the access settings; a new machine gets T3 Connect. A restart stops running agent turns.",
+      "Keep current access settings without prompting. A restart stops running agent turns.",
     ),
     Flag.withDefault(false),
   ),
   headless: headlessFlag,
+  ...publicUrlFlags,
 }).pipe(
   Command.withShortDescription("Set up remote access and the T3 Code background service."),
   Command.withDescription(
     "Set up remote access and the T3 Code background service. Access flags skip the question, and routes not named keep their settings. Without a terminal, a needed restart runs without asking and stops running agent turns.",
   ),
   Command.withExamples([
-    { command: "t3 up", description: "Choose remote access." },
-    { command: "t3 up --connect", description: "Turn on T3 Connect. Keep other settings." },
+    { command: "t3 up", description: "Start a joined host or choose remote access." },
+    { command: "t3 devices join <invite>", description: "Join your own server before starting." },
+    {
+      command: "t3 up --public-url https://code.example.com",
+      description: "Publish your existing reverse proxy address.",
+    },
     { command: "t3 up --lan", description: "Allow LAN access with pairing codes." },
     { command: "t3 up --no-lan", description: "Stop LAN access." },
     { command: "t3 up --yes", description: "Take the defaults with no questions." },
     { command: "t3 status --json", description: "Read the settings from a script." },
   ]),
-  Command.withHandler((flags) => runCloudCommand(flags, setUp(flags), { quietLogs: true })),
+  Command.withHandler((flags) =>
+    runCloudCommand(flags, setUp({ ...flags, publicUrls: flags }), { quietLogs: true }),
+  ),
 );
 
 export const connectCommand = Command.make("connect", {
@@ -582,6 +636,7 @@ const setupJson = (setup: Setup) =>
         installedVersion: setup.service.installedVersion ?? null,
         otherBaseDir: setup.service.otherBaseDir ?? null,
       },
+      selfHosted: { joined: setup.selfHosted, publicUrls: setup.publicUrls },
       connect:
         setup.connect === null ? null : { enabled: setup.connect, revoked: setup.connectRevoked },
       lan: {

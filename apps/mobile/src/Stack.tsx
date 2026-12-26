@@ -129,6 +129,7 @@ import {
   SettingsIssueTrackerRouteScreen,
   SettingsSourceControlProviderRouteScreen,
 } from "./features/settings/SettingsSourceControlDetailRouteScreens";
+import { ServerDevicesScreen } from "./fork/deviceKeys/ServerDevicesScreen";
 import { SettingsEnvironmentsRouteScreen } from "./features/settings/SettingsEnvironmentsRouteScreen";
 import { SettingsFollowUpRouteScreen } from "./features/settings/SettingsFollowUpRouteScreen";
 import { SettingsLanguageRouteScreen } from "./features/settings/SettingsLanguageRouteScreen";
@@ -196,6 +197,7 @@ const { title: _compactBrandTitle, ...compactBrandHeaderOptions } = getCompactBr
 // route options stay plain objects because registerPresentedRoutes reads them at load.
 const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   Settings: msg("Settings"),
+  SettingsServerDevices: msg("Self-hosted server"),
   SettingsEnvironments: msg("Environments"),
   SettingsEnvironmentDetail: msg("Environment"),
   SettingsAccess: msg("Sharing & access"),
@@ -287,6 +289,11 @@ const SETTINGS_SCREENS = {
       ...pageRoute({ itemStyle: "standard", root: true }),
       ...(Platform.OS === "android" ? { animation: "none" as const } : {}),
     },
+  }),
+  SettingsServerDevices: createNativeStackScreen({
+    screen: ServerDevicesScreen,
+    linking: "settings/server",
+    options: settingsPage(),
   }),
   SettingsEnvironments: createNativeStackScreen({
     screen: SettingsEnvironmentsRouteScreen,
@@ -1005,7 +1012,7 @@ const RootStackConfig = createWorkspaceStackNavigator({
       screen: ConnectionsNewRouteScreen,
       linking: "connections/new",
       options: ({ route }) =>
-        route.params?.mode === "direct"
+        route.params?.mode === "direct" || route.params?.mode === "server"
           ? sheetRoute({ detent: "full" })
           : sheetRoute({ detent: 0.55, maxDetent: 0.7 }),
     }),

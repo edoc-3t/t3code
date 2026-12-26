@@ -1,5 +1,4 @@
-import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
-
+import { isPublicFaviconHost } from "@t3tools/shared/hostClassification";
 import { getPairingTokenFromUrl } from "@t3tools/shared/remote";
 
 export interface HostedPairingRequest {
@@ -10,8 +9,33 @@ export interface HostedPairingRequest {
 
 export type HostedAppChannel = "latest" | "nightly";
 
-export function configuredHostedAppUrl(): string {
-  return import.meta.env.VITE_HOSTED_APP_URL?.trim() || DEFAULT_HOSTED_APP_URL;
+function httpUrl(value: string | undefined): URL | null {
+  if (!value) return null;
+  try {
+    const url = new URL(value);
+    return (url.protocol === "http:" || url.protocol === "https:") && !url.username && !url.password
+      ? url
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+export function configuredHostedAppUrl(): string | null {
+  return httpUrl(import.meta.env.VITE_HOSTED_APP_URL?.trim())?.origin ?? null;
+}
+
+// Only an explicitly configured app can host another environment's pairing page. For
+// thread links a public web page can also link to itself. Otherwise use the app scheme.
+export function threadShareOrigin(
+  page = typeof window === "undefined" ? undefined : window.location?.origin,
+  desktop = typeof window !== "undefined" && window.desktopBridge !== undefined,
+  configured = configuredHostedAppUrl(),
+): string | undefined {
+  if (configured) return configured;
+  if (desktop) return undefined;
+  const url = httpUrl(page);
+  return url && isPublicFaviconHost(url.hostname) ? url.origin : undefined;
 }
 
 function configuredBackendUrl(): string {
@@ -21,14 +45,6 @@ function configuredBackendUrl(): string {
 function configuredHostedAppChannel(): HostedAppChannel | null {
   const channel = import.meta.env.VITE_HOSTED_APP_CHANNEL?.trim().toLowerCase();
   return channel === "latest" || channel === "nightly" ? channel : null;
-}
-
-function originFromUrl(value: string): string | null {
-  try {
-    return new URL(value).origin;
-  } catch {
-    return null;
-  }
 }
 
 export function isHostedStaticApp(url?: URL): boolean {
@@ -44,7 +60,7 @@ export function isHostedStaticApp(url?: URL): boolean {
     return false;
   }
 
-  const hostedOrigin = originFromUrl(configuredHostedAppUrl());
+  const hostedOrigin = configuredHostedAppUrl();
   return hostedOrigin !== null && (url ?? new URL(window.location.href)).origin === hostedOrigin;
 }
 
@@ -71,7 +87,7 @@ export function hasHostedPairingRequest(url: URL = new URL(window.location.href)
 export function buildHostedChannelSelectionUrl(input: {
   readonly channel: HostedAppChannel;
 }): string {
-  const url = new URL("/__t3code/channel", configuredHostedAppUrl());
+  const url = new URL("/__t3code/channel", configuredHostedAppUrl() ?? window.location.origin);
   url.searchParams.set("channel", input.channel);
   return url.toString();
 }

@@ -1,3 +1,4 @@
+import * as DesktopSelfHost from "../selfHost/DesktopSelfHost.ts";
 import * as NodeSqlite from "node:sqlite";
 
 import type * as Electron from "electron";
@@ -248,6 +249,7 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
               ),
           }),
           Layer.mock(DesktopManagedPolicy.DesktopManagedPolicy, {}),
+          Layer.mock(DesktopSelfHost.DesktopSelfHost, {}),
           Layer.succeed(DesktopPrimaryPaste.DesktopPrimaryPaste, { enabled: true }),
           Layer.succeed(DesktopClockFormat.DesktopClockFormat, { hourCycle: undefined }),
           Layer.mock(DesktopSshEnvironment.DesktopSshEnvironment, {}),

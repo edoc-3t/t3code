@@ -21,6 +21,7 @@ import {
   resolveServerConfig,
   sharedServerCommandFlags,
 } from "./config.ts";
+import { applyPublicUrlFlags, type PublicUrlFlags } from "./publicUrlFlags.ts";
 import { markServerRunning } from "./serverStop.ts";
 
 const encodeCommand = Schema.encodeEffect(Schema.fromJsonString(Schema.String));
@@ -37,7 +38,7 @@ class IncompatibleDatabaseError extends Schema.TaggedError<IncompatibleDatabaseE
 
 // Untraced: a span that lasts the whole process would parent everything the server does.
 const runServerCommand = Effect.fnUntraced(function* (
-  flags: CliServerFlags,
+  flags: CliServerFlags & PublicUrlFlags,
   options?: {
     readonly startupPresentation?: ServerConfig.StartupPresentation;
     readonly forceAutoBootstrapProjectFromCwd?: boolean;
@@ -66,6 +67,7 @@ const runServerCommand = Effect.fnUntraced(function* (
         "Project paths cannot end in whitespace. Rename the folder or start T3 Code from another directory.",
     });
   }
+  yield* applyPublicUrlFlags(flags).pipe(Effect.provideService(ServerConfig.ServerConfig, config));
   const run = Effect.raceFirst(
     DatabaseMaintenance.withReclaimOnExit(
       config,
@@ -82,7 +84,9 @@ const runServerCommand = Effect.fnUntraced(function* (
   );
 });
 
-export const runDefaultServerCommand = Effect.fnUntraced(function* (flags: CliServerFlags) {
+export const runDefaultServerCommand = Effect.fnUntraced(function* (
+  flags: CliServerFlags & PublicUrlFlags,
+) {
   if (Option.isSome(flags.cwd)) {
     const cwd = yield* normalizeServerCwdArgument(flags.cwd.value);
     const fs = yield* FileSystem.FileSystem;

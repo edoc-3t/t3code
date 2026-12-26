@@ -33,6 +33,7 @@ import { issueRemoteWebSocketTicket } from "../authorization/remote.ts";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import * as RpcSession from "../rpc/session.ts";
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
+import { DeviceKeyAuthorization } from "../fork/deviceKeys/DeviceKeyAuthorization.ts"; // fork: self-hosted devices
 
 export type ConnectionDriverProgress =
   | {
@@ -369,6 +370,7 @@ export const make = Effect.gen(function* () {
   const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
   const routeOrder = yield* ConnectionRouteOrder;
   const httpClient = yield* HttpClient.HttpClient;
+  const deviceAuthorization = yield* DeviceKeyAuthorization; // fork: self-hosted devices
 
   // The descriptor is public, so this sends no credential to whatever
   // answers at a saved LAN address on a different network.
@@ -488,22 +490,28 @@ export const make = Effect.gen(function* () {
         );
         // The server closes a socket when its session expires, unless the same key renewed it.
         if (prepared.httpAuthorization?._tag === "Dpop") {
-          yield* remote
-            .renewDpopBeforeExpiry({
-              expectedEnvironmentId: prepared.environmentId,
-              expiresAtEpochMs: prepared.httpAuthorization.expiresAtEpochMs,
-              ...(prepared.httpAuthorization.directConnection
-                ? { directConnection: prepared.httpAuthorization.directConnection }
-                : prepared.target._tag === "RelayConnectionTarget"
-                  ? {}
-                  : { directHttpBaseUrl: prepared.httpBaseUrl }),
-            })
-            .pipe(
-              Effect.catch((error) =>
-                Effect.logWarning("Could not renew the connection's credential.", { error }),
-              ),
-              Effect.forkScoped,
-            );
+          const expiry = {
+            expectedEnvironmentId: prepared.environmentId,
+            expiresAtEpochMs: prepared.httpAuthorization.expiresAtEpochMs,
+          };
+          // fork: a device session renews through its own authorization, never the relay's.
+          yield* (
+            prepared.authorizer === "t3x-device"
+              ? deviceAuthorization.renew(expiry)
+              : remote.renewDpopBeforeExpiry({
+                  ...expiry,
+                  ...(prepared.httpAuthorization.directConnection
+                    ? { directConnection: prepared.httpAuthorization.directConnection }
+                    : prepared.target._tag === "RelayConnectionTarget"
+                      ? {}
+                      : { directHttpBaseUrl: prepared.httpBaseUrl }),
+                })
+          ).pipe(
+            Effect.catch((error) =>
+              Effect.logWarning("Could not renew the connection's credential.", { error }),
+            ),
+            Effect.forkScoped,
+          );
         }
         return { prepared, session } satisfies RouteConnection;
       }),

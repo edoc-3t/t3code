@@ -1,3 +1,4 @@
+import { FORK_DEVICE_KEYS_WS_METHODS } from "@t3tools/contracts/forkDeviceKeys";
 import { routineSpan } from "@t3tools/shared/routineSpan";
 import { msg } from "gt-i18n";
 import {
@@ -63,6 +64,7 @@ export type EnvironmentRpcTag = keyof WsRpcProtocolClient & string;
 type RpcMethod<TTag extends EnvironmentRpcTag> = WsRpcProtocolClient[TTag];
 
 export type EnvironmentSubscriptionRpcTag =
+  | typeof FORK_DEVICE_KEYS_WS_METHODS.subscribe
   | typeof WS_METHODS.providerAuthSubscribe
   | typeof WS_METHODS.providerInstallSubscribe
   | typeof ORCHESTRATION_V2_WS_METHODS.subscribeShell

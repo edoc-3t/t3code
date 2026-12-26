@@ -19,6 +19,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 
+import * as PublicUrls from "./PublicUrls.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   formatHostForUrl,
@@ -190,6 +191,7 @@ export const make = Effect.gen(function* () {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const httpClient = yield* HttpClient.HttpClient;
   const platform = yield* HostProcess.Platform;
+  const publicUrls = yield* PublicUrls.PublicUrls;
   const fileSystem = yield* FileSystem.FileSystem;
   const networkInterfaces = yield* HostProcess.NetworkInterfaces;
   const environmentId = yield* (yield* ServerEnvironment.ServerEnvironment).getEnvironmentId;
@@ -271,9 +273,17 @@ export const make = Effect.gen(function* () {
       ? resolveConnectOnly
       : resolveBound(config.host);
     const servedUrl = yield* Ref.get(servedEndpoint);
-    return Option.isSome(servedUrl)
-      ? [...endpoints, { kind: "tailnet" as const, httpBaseUrl: servedUrl.value }]
-      : endpoints;
+    const publicRoutes = (yield* publicUrls.list).map((httpBaseUrl) => ({
+      kind: "public" as const,
+      httpBaseUrl,
+    }));
+    return [
+      ...endpoints,
+      ...(Option.isSome(servedUrl)
+        ? [{ kind: "tailnet" as const, httpBaseUrl: servedUrl.value }]
+        : []),
+      ...publicRoutes,
+    ];
   });
 
   const resolve = Effect.gen(function* () {

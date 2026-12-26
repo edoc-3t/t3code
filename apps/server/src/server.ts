@@ -201,6 +201,12 @@ import * as HeapSnapshot from "./observability/HeapSnapshot.ts";
 import * as EventLoopMonitor from "./observability/EventLoopMonitor.ts";
 import * as HealthTelemetry from "./telemetry/HealthTelemetry.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
+import * as TunnelListener from "./fork/deviceKeys/TunnelListener.ts";
+import * as ForkDeviceKeys from "./fork/deviceKeys/layer.ts";
+import * as DeviceAssertionAuth from "./fork/deviceKeys/DeviceAssertionAuth.ts";
+import * as DeviceTunnel from "./fork/deviceKeys/DeviceTunnel.ts";
+import * as AuthAttemptLimiter from "./auth/AuthAttemptLimiter.ts";
+import * as PublicUrls from "./environment/PublicUrls.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import * as PrivateNetworkListener from "./environment/PrivateNetworkListener.ts";
 import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
@@ -804,6 +810,7 @@ const layerServerRestart = Layer.effect(
 
 const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   AgentAwarenessRelay.layer,
+  ForkDeviceKeys.layer,
   ProviderHostPathWatcher.layer.pipe(Layer.provide(layerDesktopTelemetryReceiver)),
   HeldHooksWaker.layer,
   HostTimeZone.layer,
@@ -1014,6 +1021,7 @@ const layerRuntimeDependencies = layerRuntimeCoreDependencies.pipe(
   Layer.provideMerge(RemoteOpenTargets.layer.pipe(Layer.provide(ProcessRunner.layer))),
   Layer.provideMerge(
     DirectEndpoints.layer.pipe(
+      Layer.provide(PublicUrls.layer),
       Layer.provide(layerServerEnvironment),
       Layer.provide(layerCloudManagedEndpointRuntime.pipe(Layer.provide(ManagedPolicy.layer))),
     ),
@@ -1060,6 +1068,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerBrowserStream.routeLayer,
     PreviewTunnel.routeLayer,
     ServerHttp.layerStaticAndDevRoute,
+    DeviceAssertionAuth.layerRoute,
     Ws.layer,
     speechStreamRouteLayer,
     SpeechSynthesisStreams.speechSynthesisAudioRouteLayer,
@@ -1155,6 +1164,7 @@ const layerMakeRoutes = Layer.mergeAll(
   ),
   Layer.provide(ProviderMaintenanceRunner.layer),
   Layer.provide(layerCommandReadiness),
+  Layer.provide(AuthAttemptLimiter.middleware.pipe(Layer.provide(AuthAttemptLimiter.layer))),
   Layer.provide(ServerHttp.layerBrowserApiCors),
   Layer.provide(ServerHttp.layerHttpCompression),
 );
@@ -1261,7 +1271,10 @@ export const layerApplication = Layer.unwrap(
       Effect.gen(function* () {
         const cloudLink = yield* CloudLink.CloudLink;
         // CloudLink unlinks on startup when the policy turns Connect off; nothing to restore.
-        if (!ManagedLimits.allowsConnect(yield* ManagedPolicy.ManagedPolicy)) {
+        if (
+          !hasCloudPublicConfig ||
+          !ManagedLimits.allowsConnect(yield* ManagedPolicy.ManagedPolicy)
+        ) {
           yield* Deferred.succeed(cloudLinkParked, undefined).pipe(Effect.orDie);
           return;
         }
@@ -1498,6 +1511,8 @@ export const layerApplication = Layer.unwrap(
       disableLogger: !config.logWebSocketEvents,
       routerConfig: HTTP_ROUTER_CONFIG,
     }).pipe(
+      TunnelListener.withTunnel,
+      DeviceTunnel.withDeviceTunnel,
       withUntracedRequests,
       withRootRequestSpans,
       Layer.tap(() => Deferred.succeed(routesReady, undefined).pipe(Effect.orDie)),

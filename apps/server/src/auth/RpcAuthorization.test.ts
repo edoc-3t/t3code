@@ -5,6 +5,7 @@ import {
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
   AuthAccessWriteScope,
+  AuthAccessReadScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthSourceControlWriteScope,
@@ -21,6 +22,7 @@ import {
   MessageId,
   RunId,
 } from "@t3tools/contracts/baseSchemas";
+import { FORK_DEVICE_KEYS_WS_METHODS } from "@t3tools/contracts/forkDeviceKeys";
 import { IssueTrackerKind } from "@t3tools/contracts/issue";
 import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -67,6 +69,28 @@ describe("RPC authorization scopes", () => {
     expect(requiredScopeForRpcMethod(WS_METHODS.serverPrepareTriage)).toBe(
       AuthOrchestrationOperateScope,
     );
+  });
+
+  it("keeps device management behind access scopes", () => {
+    const M = FORK_DEVICE_KEYS_WS_METHODS;
+    for (const method of [M.status, M.subscribe]) {
+      expect(requiredScopeForRpcMethod(method)).toBe(AuthAccessReadScope);
+    }
+    for (const method of [
+      M.join,
+      M.leave,
+      M.invite,
+      M.cancelInvite,
+      M.remove,
+      M.rename,
+      M.renameEverywhere,
+      M.resetName,
+      M.setVisibility,
+      M.refresh,
+      M.signAssertion,
+    ]) {
+      expect(requiredScopeForRpcMethod(method)).toBe(AuthAccessWriteScope);
+    }
   });
 
   it("separates passive terminal observation from operations that can change a shell", () => {

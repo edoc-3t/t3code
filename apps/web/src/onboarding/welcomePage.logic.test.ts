@@ -2,7 +2,22 @@ import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/provi
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { describe, expect, it } from "vite-plus/test";
 
-import { groupWelcomeAgents } from "./welcomePage.logic";
+import { groupWelcomeAgents, welcomeOffersPhone } from "./welcomePage.logic";
+
+describe("phone setup", () => {
+  const local = { isPrimary: true, cloud: false, canShare: false, policy: undefined };
+
+  it("offers self-hosting on the local desktop without a Connect account", () => {
+    expect(welcomeOffersPhone({ ...local, selfHosted: true })).toBe(true);
+    expect(welcomeOffersPhone({ ...local, selfHosted: true, isPrimary: false })).toBe(false);
+    expect(welcomeOffersPhone(local)).toBe(false);
+  });
+
+  it("keeps Connect available when configured and authorized", () => {
+    expect(welcomeOffersPhone({ ...local, cloud: true, canShare: true })).toBe(true);
+    expect(welcomeOffersPhone({ ...local, cloud: true })).toBe(false);
+  });
+});
 
 function provider(name: string, overrides: Partial<ServerProvider> = {}): ServerProvider {
   return {

@@ -218,7 +218,23 @@
     "./threadFindBlockTags": "./src/threadFindBlockTags.ts",
     "./assistantInsights": "./src/assistantInsights.ts",
     "./hostRequest": "./src/hostRequest.ts",
-    "./turnFoldReplies": "./src/turnFoldReplies.ts"
+    "./turnFoldReplies": "./src/turnFoldReplies.ts",
+    "./selfHost": {
+      "types": "./src/selfHost.ts",
+      "import": "./src/selfHost.ts"
+    },
+    "./forkDeviceKeys/*": {
+      "types": "./src/forkDeviceKeys/*.ts",
+      "import": "./src/forkDeviceKeys/*.ts"
+    },
+    "./forkFrp": {
+      "types": "./src/forkFrp.ts",
+      "import": "./src/forkFrp.ts"
+    },
+    "./forkFrpFetch": {
+      "types": "./src/forkFrpFetch.ts",
+      "import": "./src/forkFrpFetch.ts"
+    }
   },
   "dependencies": {
     "@noble/curves": "catalog:",

@@ -1,0 +1,47 @@
+# Same routes as Caddyfile, with Caddy's own CA instead of Let's Encrypt (and no e-mail).
+{
+	local_certs
+	on_demand_tls {
+		ask http://{$T3X_REGISTRY_ASK:registry:8082}/ask
+	}
+	import /etc/caddy/sites/*.options
+}
+
+{$T3X_DOMAIN} {
+	tls internal
+
+	import /etc/caddy/conf/control.caddy
+
+	# The native client upgrades HTTP/1.1 at /v1/tunnel. Caddy forwards the
+	# Upgrade and Connection headers and keeps the original Host.
+	handle /v1/* {
+		reverse_proxy {$T3X_REGISTRY_API:registry:8080} {
+			transport http {
+				versions 1.1
+			}
+			# Overwrites whatever the client sent: this is the only address the registry rate-limits on.
+			header_up X-T3x-Client-IP {remote_host}
+		}
+	}
+
+	handle {
+		respond 404
+	}
+}
+
+# The optional push server (--ntfy).
+import /etc/caddy/conf/ntfy.caddy
+
+# Each computer gets a subdomain. The registry routes by Host on port 8083. The address is a wildcard and
+# not a bare `https://`: an on-demand site that matches every name also takes the certificate lookup of a client that
+# sends no SNI, and then `default_sni` (a *.options file) cannot find the certificate it points at. See Caddyfile for
+# why ntfy.<domain> (caddy/ntfy.caddy) is on-demand too. This file's policy layout is not a deployment's: with
+# local_certs every policy has one issuer and Caddy merges them, so registry/caddy-certs.test.mjs runs the real Caddyfile.
+*.{$T3X_DOMAIN} {
+	tls {
+		on_demand
+	}
+	import /etc/caddy/conf/vhost.caddy
+}
+
+import /etc/caddy/sites/*.caddy

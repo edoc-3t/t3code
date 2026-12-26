@@ -84,7 +84,7 @@ const subjectFlag = Flag.String("subject").pipe(
   Flag.optional,
 );
 
-const baseUrlFlag = Flag.String("base-url").pipe(
+export const baseUrlFlag = Flag.String("base-url").pipe(
   Flag.withSchema(
     Schema.URLFromString.pipe(
       Schema.check(

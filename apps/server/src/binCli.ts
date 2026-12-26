@@ -17,6 +17,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import packageJson from "../package.json" with { type: "json" };
 import type { acpMcpBridgeCommand, acpMcpCallCommand } from "./cli/acpMcpBridge.ts";
 import type { appCommand } from "./cli/app.ts";
+import type { devicesCommand } from "./cli/devices.ts";
 import type { authCommand } from "./cli/auth.ts";
 import type { browserCommand } from "./cli/browser.ts";
 import type { claudeHistoryCommand } from "./cli/claudeHistory.ts";
@@ -127,6 +128,7 @@ type LoadedCliSubcommand =
   | typeof appCommand
   | typeof pairCommand
   | typeof authCommand
+  | typeof devicesCommand
   | typeof environmentCommand
   | typeof mcpCommand
   | typeof browserCommand
@@ -208,6 +210,11 @@ function makeSubcommandEntries(
       name: "auth",
       description: "Manage the local auth control plane for headless deployments.",
       load: () => import("./cli/auth.ts").then((m) => m.authCommand),
+    },
+    {
+      name: "devices",
+      description: "Join computers and phones to your own server.",
+      load: () => import("./cli/devices.ts").then((m) => m.devicesCommand),
     },
     {
       name: "environment",

@@ -195,7 +195,22 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
   const overflowRows = useOverflowRows();
   const indexSections = useSettingsIndexSections();
   const sections = filterSettingsSections(
-    [{ rows: overflowRows }, { title: gt`Connections`, rows: props.connections }, ...indexSections],
+    [
+      { rows: overflowRows },
+      {
+        title: gt`Connections`,
+        rows: [
+          {
+            id: "SettingsServerDevices",
+            icon: "server.rack",
+            label: gt`Self-hosted server`,
+            target: "SettingsServerDevices",
+          } satisfies SettingsListRow,
+          ...props.connections,
+        ],
+      },
+      ...indexSections,
+    ],
     query,
     m,
   );

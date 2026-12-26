@@ -49,6 +49,7 @@ import {
 } from "./compatibility.ts";
 import { credentialConnectionId } from "./routes.ts";
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
+import { DeviceKeyAuthorization } from "../fork/deviceKeys/DeviceKeyAuthorization.ts"; // fork: self-hosted devices
 
 export class ConnectionResolver extends Context.Service<
   ConnectionResolver,
@@ -113,6 +114,7 @@ const makePrimaryBroker = Effect.fn("clientRuntime.connection.broker.makePrimary
 const makeBearerBroker = Effect.fn("clientRuntime.connection.broker.makeBearer")(function* () {
   const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
   const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
+  const presentation = yield* ClientCapabilities.ClientPresentation; // fork: device-key sockets
 
   return Effect.fn("clientRuntime.connection.broker.bearer")(function* (
     entry: ConnectionCatalogEntry & { readonly target: BearerConnectionTarget },
@@ -134,6 +136,16 @@ const makeBearerBroker = Effect.fn("clientRuntime.connection.broker.makeBearer")
         expected: target.environmentId,
         actual: profile.environmentId,
       });
+    }
+    // fork: self-hosted device. It fails closed: no retry as relay or bearer.
+    if (profile.authorization === "t3x-device") {
+      const authorized = yield* (yield* DeviceKeyAuthorization).prepare({
+        expectedEnvironmentId: target.environmentId,
+        httpBaseUrl: profile.httpBaseUrl,
+        wsBaseUrl: profile.wsBaseUrl,
+        clientMetadata: presentation.metadata,
+      });
+      return { ...authorized, target, authorizer: "t3x-device" } satisfies PreparedConnection;
     }
     if (profile.authorization === "t3-connect") {
       const authorized = yield* remote.authorizeDpop({

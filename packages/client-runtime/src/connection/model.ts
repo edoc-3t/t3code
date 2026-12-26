@@ -96,6 +96,8 @@ export const ConnectionFailureCause = Schema.Literals([
   "server_error",
   "tunnel_pending",
   "tunnel_not_enabled",
+  // fork: this device is waiting for its own server's device list, as after a restart.
+  "device_list_pending",
   "approval_pending",
   "sign_in_missing",
 ]);
@@ -178,6 +180,8 @@ export interface PreparedConnection {
   readonly socketHeaders?: Readonly<Record<string, string>>;
   readonly httpAuthorization: PreparedHttpAuthorization | null;
   readonly target: ConnectionTarget;
+  /** fork: stamped by the resolver alone; "t3x-device" sessions never go through the relay. */
+  readonly authorizer?: "t3x-device";
   /** What the server said about itself while this connection was prepared. */
   readonly descriptor?: ExecutionEnvironmentDescriptor;
 }

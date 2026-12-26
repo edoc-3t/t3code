@@ -108,6 +108,7 @@ import {
 import { useNowAfter } from "../../lib/clock";
 import { cn } from "../../lib/cn";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
+import { hostedAppUrl } from "../../lib/hostedAppUrl";
 import { copyThreadReference } from "../../lib/copyThreadReference";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { flattenThemeColor, themeColorWithAlpha } from "../../lib/mobileTheme";
@@ -2183,7 +2184,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         const target = threadChipCopyTarget(
           { environmentId: thread.environmentId, threadId: thread.id },
           thread.title,
-          undefined,
+          hostedAppUrl,
           m,
         );
         void copyThreadReference(target).then((didCopy) => {

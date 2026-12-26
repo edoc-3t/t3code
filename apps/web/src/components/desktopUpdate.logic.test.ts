@@ -4,6 +4,8 @@ import type { DesktopUpdateState } from "@t3tools/contracts/ipc";
 import {
   getDesktopUpdateButtonTooltip,
   getDesktopUpdateActionError,
+  getDesktopUpdateReleaseHistoryUrl,
+  getDesktopUpdateReleaseUrl,
   installDesktopUpdate,
   resolveDesktopUpdateButtonAction,
 } from "./desktopUpdate.logic";
@@ -28,6 +30,15 @@ const baseState: DesktopUpdateState = {
 };
 
 describe("desktop update button state", () => {
+  it("uses the fork for release links unless an explicit repository is configured", () => {
+    const releases = "https://github.com/edoc-3t/t3code/releases";
+    expect(getDesktopUpdateReleaseHistoryUrl("")).toBe(releases);
+    expect(getDesktopUpdateReleaseUrl("0.1.18", "invalid")).toBe(`${releases}/tag/v0.1.18`);
+    expect(getDesktopUpdateReleaseHistoryUrl("owner/other")).toBe(
+      "https://github.com/owner/other/releases",
+    );
+  });
+
   it("explains a restart refused because the downloaded version changed", () => {
     const result = {
       accepted: false,

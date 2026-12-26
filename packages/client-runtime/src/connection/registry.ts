@@ -61,6 +61,10 @@ import {
   upsertRoute,
   type ReportedEndpoint,
 } from "./routes.ts";
+import {
+  bindDeviceEnvironmentIndex,
+  managedDeviceEnvironment,
+} from "../fork/deviceKeys/DeviceKeyAuthorization.ts"; // fork: self-hosted devices
 
 const isSshConnectionProfile = Schema.is(SshConnectionProfile);
 
@@ -309,6 +313,7 @@ export const make = Effect.gen(function* () {
   );
   const entries =
     yield* SubscriptionRef.make<ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>>(initialEntries);
+  yield* bindDeviceEnvironmentIndex(entries); // fork: self-hosted devices; before any connection can start
   const networkStatus = yield* SubscriptionRef.make(yield* connectivity.status);
   const serviceScopes = yield* SubscriptionRef.make<
     ReadonlyMap<EnvironmentId, EnvironmentServiceScope>
@@ -447,7 +452,16 @@ export const make = Effect.gen(function* () {
             initiallyDesired: entry.enabled && entry.unsupportedReason === undefined,
             initialPreferredRouteId,
             learnRoutes: (input) => learnRoutes({ environmentId, ...input }),
-            followLabel: (label) => followServerLabel(environmentId, label),
+            // fork: a computer from your server keeps the name the device list gives it.
+            followLabel: (label) =>
+              SubscriptionRef.get(entries).pipe(
+                Effect.flatMap((current) => {
+                  const saved = current.get(environmentId);
+                  return saved !== undefined && managedDeviceEnvironment(saved) !== null
+                    ? Effect.succeed(Option.none<ConnectionCatalogEntry>())
+                    : followServerLabel(environmentId, label);
+                }),
+              ),
             rememberConnectedRoute: (routeId) => rememberConnectedRoute(environmentId, routeId),
           }).pipe(
             Effect.provideService(Connectivity.Connectivity, connectivity),

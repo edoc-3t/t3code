@@ -145,6 +145,7 @@ import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import { CanRememberProjectApproval } from "./orchestration-v2/CommandPolicy.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
+import { makeDeviceRpcHandlers } from "./fork/deviceKeys/deviceRpcHandlers.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
 import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
@@ -3564,6 +3565,7 @@ const layerWsRpc = (
                 tasks: result.tasks.map(({ webhook: _webhook, ...task }) => task),
               };
         const projectCommands = projectCommandsForScopes(currentSession.scopes);
+        const deviceHandlers = yield* makeDeviceRpcHandlers(currentSession);
         const authorizeEffect = <A, E, R>(
           requiredScope: AuthEnvironmentScope,
           effect: Effect.Effect<A, E, R>,
@@ -3716,6 +3718,7 @@ const layerWsRpc = (
           [WS_METHODS.issuesReact]: (input) => issues.react(input),
           [WS_METHODS.issueTrackersList]: () => issueTrackers.list,
           [WS_METHODS.issueTrackersConnect]: (input) => issueTrackers.connect(input),
+          ...deviceHandlers,
           [WS_METHODS.issueTrackersBindProject]: (input) => issueTrackers.bindProject(input),
           [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: (input) =>
             threadManagement.stopWorkflow(input),

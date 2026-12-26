@@ -283,10 +283,8 @@ export function addressLabelText(
     case "vpn":
       return "VPN";
     case "public":
-      return (
-        (httpBaseUrl === null ? null : (parseUrl(httpBaseUrl)?.hostname ?? null)) ??
-        resolve(msg("Remote link"))
-      );
+      if (httpBaseUrl === null) return resolve(msg("Remote link"));
+      return parseUrl(httpBaseUrl)?.hostname ?? resolve(msg("Remote link"));
   }
 }
 
@@ -342,11 +340,15 @@ export function mergeLearnedRoutes(input: {
   }
   const activeProfile = Option.getOrNull(input.activeRoute.profile);
   const authorization =
-    active._tag === "RelayConnectionTarget" ||
-    (activeProfile?._tag === "BearerConnectionProfile" &&
-      activeProfile.authorization === "t3-connect")
-      ? ("t3-connect" as const)
-      : undefined;
+    // fork: routes learned over a self-hosted device keep signing in as that device.
+    activeProfile?._tag === "BearerConnectionProfile" &&
+    activeProfile.authorization === "t3x-device"
+      ? ("t3x-device" as const)
+      : active._tag === "RelayConnectionTarget" ||
+          (activeProfile?._tag === "BearerConnectionProfile" &&
+            activeProfile.authorization === "t3-connect")
+        ? ("t3-connect" as const)
+        : undefined;
   const sharedCredential =
     authorization === undefined && active._tag === "BearerConnectionTarget"
       ? credentialConnectionId(active.connectionId)
@@ -362,6 +364,8 @@ export function mergeLearnedRoutes(input: {
     }
     if (url.protocol !== "http:" && url.protocol !== "https:") continue;
     if (url.protocol === "http:" && !input.allowInsecure) continue;
+    // fork: self-hosted public route. A public address is reached over the internet, so HTTPS only.
+    if (endpoint.kind === "public" && url.protocol !== "https:") continue;
     // A loopback address names whichever device opens it, never the server.
     if (isLocalLoopbackHost(url.hostname)) continue;
     reported.set(url.origin, url);
@@ -462,7 +466,12 @@ export function sendsTokenInClear(
   tailscale?: boolean,
 ): boolean {
   const profile = Option.getOrNull(route.profile);
-  if (profile?._tag !== "BearerConnectionProfile" || profile.authorization === "t3-connect") {
+  // fork: a device session is DPoP-bound and its pass is one-shot, so plain HTTP leaks nothing usable.
+  if (
+    profile?._tag !== "BearerConnectionProfile" ||
+    profile.authorization === "t3-connect" ||
+    profile.authorization === "t3x-device"
+  ) {
     return false;
   }
   if ((tailscale ?? profile.network === "tailscale") || !profile.httpBaseUrl.startsWith("http:")) {
@@ -583,6 +592,16 @@ export function routesAfterRemoving(
     if (!isLearned(route)) return true;
     if (isRelayLearnedRoute(route)) {
       return removed.target._tag !== "RelayConnectionTarget";
+    }
+    // fork: learned device routes go only with the saved device route, never with relay or a bearer route.
+    const profile = Option.getOrNull(route.profile);
+    if (profile?._tag === "BearerConnectionProfile" && profile.authorization === "t3x-device") {
+      const removedProfile = Option.getOrNull(removed.profile);
+      return !(
+        removedProfile?._tag === "BearerConnectionProfile" &&
+        removedProfile.authorization === "t3x-device" &&
+        removedProfile.learned !== true
+      );
     }
     return credentialConnectionId(connectionRouteId(route.target)) !== removedId;
   });

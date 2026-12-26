@@ -1,3 +1,4 @@
+import * as DesktopSelfHost from "../selfHost/DesktopSelfHost.ts";
 import * as NodeOS from "node:os";
 
 import { parsePersistedServerObservabilitySettings } from "@t3tools/shared/serverSettings";
@@ -587,6 +588,11 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
         __COMPAT_LAYER: withoutWindowsDetectorLayers(hostEnv.__COMPAT_LAYER),
         ELECTRON_RUN_AS_NODE: "1",
         T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1",
+        // fork: self-hosted connection
+        ...DesktopSelfHost.backendEnvironment({
+          publicUrlsFile: DesktopSelfHost.publicUrlsFilePath(environment),
+          environmentPublicUrls: yield* DesktopSelfHost.readEnvironmentPublicUrls,
+        }),
         T3CODE_CLI_PATH: Option.getOrUndefined(input.cliPath),
         [DESKTOP_HOST_SCOPE_ENV]: input.hostScope,
       },

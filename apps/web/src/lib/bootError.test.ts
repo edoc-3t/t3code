@@ -14,6 +14,10 @@ const notOnPath = (launcherPath: string | null): DesktopCliCommandState => ({
 });
 
 describe("resolveTriageCommand", () => {
+  it("never downloads the upstream npm package for triage", async () => {
+    await expect(resolveTriageCommand(undefined)).resolves.toBe("t3 triage");
+  });
+
   it("prefers t3 on PATH, then the desktop launcher", async () => {
     const onPath = { ...notOnPath("/home/me/.t3/bin/t3"), onPath: true };
     await expect(resolveTriageCommand(desktopWith(async () => onPath))).resolves.toBe("t3 triage");

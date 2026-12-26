@@ -1,8 +1,20 @@
 # Product usage data and diagnostics
 
-Choose **Off**, **Minimal** (the default), or **Full** for telemetry. Usage events do not include prompts, responses or file contents. You can include conversation text in an [agent feedback](#agent-feedback) report that you preview and approve.
+Choose **Off** (the default), **Minimal**, or **Full** for telemetry. Usage events do not include prompts, responses or file contents. You can include conversation text in an [agent feedback](#agent-feedback) report that you preview and approve.
 
 Change the level in **Settings → General → Privacy & telemetry** in the web and desktop apps. Settings lists a computer only when its level differs from this device. The mobile app has no level: the computer a phone is connected to sends the usage events, at that computer's level.
+
+## Self-hosted builds
+
+This fork ships without a product analytics endpoint. Without one, the server locks
+telemetry off even for an existing profile with an earlier opt-in. To operate a
+private collector, configure `T3CODE_TELEMETRY_HOST` on the host and explicitly
+enable a tier. The collector must implement `POST /v2/events`. Set `DO_NOT_TRACK=1`
+to keep analytics off. Relay traces are off by default. User-configured OpenTelemetry
+exporters and requests to installed model providers are independent.
+
+The following descriptions of the data model apply only when a collector is
+configured. Upstream retention and handling policies do not describe your collector.
 
 ## Levels
 

@@ -1,3 +1,4 @@
+import { installSelfHostIpc } from "../selfHost/selfHostIpc.ts";
 import { copyFile, removeStaleCopies } from "./methods/copyFile.ts";
 import { startFileDrag } from "./methods/fileDrag.ts";
 import * as Effect from "effect/Effect";
@@ -166,6 +167,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(setServerExposureMode);
   yield* ipc.handle(setTailscaleServeEnabled);
   yield* ipc.handle(getAdvertisedEndpoints);
+  yield* installSelfHostIpc();
 
   yield* ipc.handle(getWslState);
   yield* ipc.handle(setWslBackendEnabled);

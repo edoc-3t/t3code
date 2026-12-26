@@ -2,6 +2,7 @@ import * as Schema from "effect/Schema";
 import * as Argument from "effect/cli/Argument";
 import * as Flag from "effect/cli/Flag";
 
+import { publicUrlFlags } from "./publicUrlFlags.ts";
 import type { RuntimeMode } from "../config.ts";
 
 // Copied rather than imported so `t3 --help` and subcommand dispatch skip contracts and server config.
@@ -75,6 +76,7 @@ const lanFlag = Flag.Boolean("lan").pipe(
 );
 
 export const sharedServerCommandFlags = {
+  ...publicUrlFlags,
   mode: modeFlag,
   port: portFlag,
   host: hostFlag,

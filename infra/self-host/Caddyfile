@@ -1,0 +1,52 @@
+# T3X_DOMAIN comes from docker-compose.yml (.env). The T3X_* upstream addresses differ from their defaults only with
+# docker-compose.host-network.yml, where Caddy reaches the other services on 127.0.0.1.
+# This file and the snippets it imports are written into /etc/caddy/conf by caddy/conf.sh (setup.sh runs it).
+{
+	# `email <address>` with --email, a comment without: Let's Encrypt only uses it to reach you.
+	import /etc/caddy/conf/acme-email.caddy
+	# Certificates for computers' subdomains are requested on first visit, and only for registered names.
+	on_demand_tls {
+		ask http://{$T3X_REGISTRY_ASK:registry:8082}/ask
+	}
+	# Global options that other websites need (default_sni, ...); a directory without any is fine.
+	import /etc/caddy/sites/*.options
+}
+
+{$T3X_DOMAIN} {
+	import /etc/caddy/conf/control.caddy
+
+	# The native client upgrades HTTP/1.1 at /v1/tunnel. Caddy forwards the
+	# Upgrade and Connection headers and keeps the original Host.
+	handle /v1/* {
+		reverse_proxy {$T3X_REGISTRY_API:registry:8080} {
+			transport http {
+				versions 1.1
+			}
+			# Overwrites whatever the client sent: this is the only address the registry rate-limits on.
+			header_up X-T3x-Client-IP {remote_host}
+		}
+	}
+
+	handle {
+		respond 404
+	}
+}
+
+# The optional push server (--ntfy).
+import /etc/caddy/conf/ntfy.caddy
+
+# Each computer gets a subdomain. The registry routes by Host on port 8083. The address is a wildcard and
+# not a bare `https://`: an on-demand site that matches every name also takes the certificate lookup of a client that
+# sends no SNI, and then `default_sni` (a *.options file) cannot find the certificate it points at. The price: the
+# wildcard covers ntfy.<domain>, so Caddy no longer obtains that name at startup and, unless its own site is also
+# on-demand (caddy/ntfy.caddy says `tls { on_demand }`), never at all: a name listed in an ordinary managed policy is
+# not put to `ask` at a handshake. The registry's `ask` says yes to ntfy when the push server is installed.
+*.{$T3X_DOMAIN} {
+	tls {
+		on_demand
+	}
+	import /etc/caddy/conf/vhost.caddy
+}
+
+# The other websites on this server, one file each (see ../sites/README.md); a directory without any is fine.
+import /etc/caddy/sites/*.caddy

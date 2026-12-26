@@ -1,3 +1,8 @@
+import * as DesktopSelfHost from "../../selfHost/DesktopSelfHost.ts";
+import {
+  deviceAdvertisedEndpoints,
+  selfHostAdvertisedEndpoints,
+} from "../../selfHost/selfHostEndpoints.ts";
 import {
   DesktopServerExposureModeSchema,
   DesktopServerExposureStateSchema,
@@ -64,6 +69,14 @@ export const getAdvertisedEndpoints = DesktopIpc.makeIpcMethod({
   result: Schema.Array(AdvertisedEndpoint),
   handler: Effect.fn("desktop.ipc.serverExposure.getAdvertisedEndpoints")(function* () {
     const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
-    return yield* serverExposure.getAdvertisedEndpoints;
+    const endpoints = yield* serverExposure.getAdvertisedEndpoints;
+    const selfHost = yield* DesktopSelfHost.DesktopSelfHost;
+    const publicUrls = yield* selfHost.publicUrls;
+    const deviceUrl = yield* selfHost.deviceUrl;
+    return [
+      ...endpoints,
+      ...selfHostAdvertisedEndpoints({ publicUrls, existing: endpoints }),
+      ...deviceAdvertisedEndpoints({ deviceUrl, existing: endpoints }), // fork: own address on the joined server
+    ];
   }),
 });

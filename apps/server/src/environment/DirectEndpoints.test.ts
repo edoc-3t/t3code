@@ -22,6 +22,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import * as ManagedEndpointRuntime from "../cloud/ManagedEndpointRuntime.ts";
 import * as ServerConfig from "../config.ts";
+import * as PublicUrls from "./PublicUrls.ts";
 import * as DirectEndpoints from "./DirectEndpoints.ts";
 import * as PrivateNetworkListener from "./PrivateNetworkListener.ts";
 import * as ServerEnvironment from "./ServerEnvironment.ts";
@@ -267,6 +268,29 @@ const layerServeConfig = (host: string) =>
   );
 
 describe("DirectEndpoints Tailscale Serve", () => {
+  effectIt.effect("advertises a self-hosted HTTPS route with only a loopback bind", () =>
+    Effect.gen(function* () {
+      const service = yield* DirectEndpoints.make.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            layerServeConfig("127.0.0.1"),
+            layerConnect(),
+            PublicUrls.layerStatic(["https://host.example.test"]),
+            NodeFileSystem.layer,
+            layerTailscaleUp,
+            Layer.succeed(
+              HttpClient.HttpClient,
+              HttpClient.make(() => Effect.die("unused")),
+            ),
+          ),
+        ),
+      );
+      expect(yield* service.resolveAvailable()).toEqual([
+        { kind: "public", httpBaseUrl: "https://host.example.test/" },
+      ]);
+    }),
+  );
+
   effectIt.effect(
     "returns bound endpoints during validation and reuses only a completed Serve result",
     () =>
@@ -281,6 +305,7 @@ describe("DirectEndpoints Tailscale Serve", () => {
             Layer.mergeAll(
               layerServeConfig("192.168.1.10"),
               layerConnect(),
+              PublicUrls.layerStatic([]),
               NodeFileSystem.layer,
               layerTailscaleUp,
               Layer.succeed(
@@ -351,6 +376,7 @@ describe("DirectEndpoints Tailscale Serve", () => {
             Layer.mergeAll(
               layerServeConfig("0.0.0.0"),
               layerConnect(),
+              PublicUrls.layerStatic([]),
               Layer.succeed(HostProcess.Platform, "linux"),
               Layer.succeed(HostProcess.NetworkInterfaces, () => currentInterfaces),
               Layer.succeed(
@@ -447,6 +473,7 @@ describe("DirectEndpoints over T3 Connect", () => {
             getDescriptor: Effect.die("unused"),
           }),
           // Another process holds the port on the tailnet address.
+          PublicUrls.layerStatic([]),
           layerConnect(Stream.fromQueue(tunnelWanted), (addresses) =>
             Queue.offer(listened, addresses).pipe(
               Effect.as(new Set(addresses.filter((address) => address === "192.168.1.10"))),

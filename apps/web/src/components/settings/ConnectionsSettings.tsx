@@ -37,6 +37,9 @@ import * as Cause from "effect/Cause";
 
 import { isPinnedSectionBoundary } from "../../hooks/useEnvironmentPin";
 import { isLocalEnvironmentDisabled } from "../../localEnvironment";
+import { YourServerSettings } from "../../fork/YourServerSettings";
+import { LocalVisibilityMark } from "../../fork/VisibilityMark";
+import { isSelfHostEndpoint } from "../../fork/selfHostStore";
 import {
   applyWslEnableSelection,
   isServerNetworkAccessible,
@@ -122,6 +125,7 @@ import {
   useEnvironment,
   useEnvironments,
   usePrimaryEnvironment,
+  usePrimaryEnvironmentId,
 } from "~/state/environments";
 import { requestConfirmDialog } from "~/confirmDialog";
 import { useSetEnvironmentPinned } from "~/hooks/useEnvironmentPin";
@@ -201,9 +205,14 @@ function AccessSettings() {
   const gt = useGT();
   const m = useMessages();
   const navigate = useNavigate();
-  const machine = search.machine === undefined ? null : EnvironmentId.make(search.machine);
-  const { candidates, environment } = useAccessEnvironment(machine);
   const target = useLocation({ select: (location) => location.hash.replace(/^#/, "") });
+  // The device directory always belongs to this desktop, even when a remote machine was selected.
+  const deviceSettings = target === "your-server";
+  const machine =
+    search.machine === undefined || deviceSettings ? null : EnvironmentId.make(search.machine);
+  const { candidates, environment } = useAccessEnvironment(machine);
+  const primaryId = usePrimaryEnvironmentId();
+  const canManageLocalServer = useEnvironmentScope(primaryId, AuthEnvironmentMaintainScope);
   const several = candidates.length > 1;
   if (machine !== null && environment?.environmentId !== machine) {
     return (
@@ -231,6 +240,7 @@ function AccessSettings() {
   const everyClient = target === ALL_CLIENTS_SECTION_ID;
   const needsEnvironment =
     target !== "" &&
+    !deviceSettings &&
     !everyClient &&
     target !== AUTHORIZED_CLIENTS_TARGET &&
     target !== ACCESS_SETTINGS_SECTION_ID;
@@ -265,6 +275,14 @@ function AccessSettings() {
         several && machine === null ? CLIENTS_FALLBACKS : ENVIRONMENT_FALLBACKS
       }
     >
+      {window.desktopBridge &&
+      !isLocalEnvironmentDisabled() &&
+      canManageLocalServer &&
+      (machine === null || machine === primaryId) ? (
+        <SettingsSection title={gt`Self-hosted devices`}>
+          <YourServerSettings />
+        </SettingsSection>
+      ) : null}
       {several && machine === null ? (
         <>
           <AccessClientsSettings environmentId={null} {...links} />
@@ -705,7 +723,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
   const tailscaleHttpsEndpoint = desktopAdvertisedEndpoints.find(isTailscaleHttpsEndpoint) ?? null;
   const visibleDesktopNetworkAdvertisedEndpoints = isLocalBackendNetworkAccessible
     ? desktopAdvertisedEndpoints.filter((endpoint) => !isTailscaleHttpsEndpoint(endpoint))
-    : [];
+    : desktopAdvertisedEndpoints.filter(isSelfHostEndpoint);
   const visibleDesktopAdvertisedEndpoints = tailscaleHttpsEndpoint
     ? [...visibleDesktopNetworkAdvertisedEndpoints, tailscaleHttpsEndpoint]
     : visibleDesktopNetworkAdvertisedEndpoints;
@@ -1047,7 +1065,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
             }
           />
         ) : desktopServerExposureState ? (
-          gt`Only this machine can connect, plus your own devices when T3 Connect is on.`
+          gt`Direct network access is off. Your other devices can still connect through configured tunnels.`
         ) : (
           gt`Loading…`
         )
@@ -1156,8 +1174,11 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
           <SettingsSection
             {...searchableSetting("connections-environment")}
             title={
-              accessEnvironment?.label ??
-              (desktopBridge ? gt`This machine` : gt`Primary environment`)
+              <>
+                {accessEnvironment?.label ??
+                  (desktopBridge ? gt`This machine` : gt`Primary environment`)}
+                <LocalVisibilityMark environmentId={accessEnvironmentId} className="ml-1" />
+              </>
             }
             icon={
               <EnvironmentMachineIcon
@@ -1341,7 +1362,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                 <AlertDialogDescription>
                   {pendingDesktopServerExposureMode === "network-accessible"
                     ? gt`Let your other devices connect to T3 Code over the network. Pair devices to give them access. T3 Code will restart.`
-                    : gt`Devices connected over your local network will disconnect. Existing tunnels, such as T3 Connect or Tailscale HTTPS, keep working. T3 Code will restart.`}
+                    : gt`Devices connected over your local network will disconnect. Existing tunnels keep working. T3 Code will restart.`}
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>

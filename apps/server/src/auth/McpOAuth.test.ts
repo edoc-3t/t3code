@@ -9,6 +9,7 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { EnvironmentHttpApi } from "@t3tools/contracts/environmentHttp";
 import { expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Etag from "effect/http/Etag";
@@ -102,13 +103,17 @@ type Handler = (request: Request) => Effect.Effect<Response>;
 const withRoutes = <A, E>(
   use: (handler: Handler, auth: EnvironmentAuth.EnvironmentAuth["Service"]) => Effect.Effect<A, E>,
   linkState = notLinked,
+  env: Record<string, string> = {},
 ) =>
   Effect.gen(function* () {
     const clock = yield* Clock.Clock;
     let routerAuth: EnvironmentAuth.EnvironmentAuth["Service"] | undefined;
     const layerRoutes = makeLayerRoutes((auth) => {
       routerAuth = auth;
-    }, linkState).pipe(Layer.provideMerge(Layer.succeed(Clock.Clock, clock)));
+    }, linkState).pipe(
+      Layer.provideMerge(Layer.succeed(Clock.Clock, clock)),
+      Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))),
+    );
     return yield* Effect.acquireUseRelease(
       Effect.sync(() => HttpRouter.toWebHandler(layerRoutes, { disableLogger: true })),
       (web) =>
@@ -726,7 +731,7 @@ it.effect(
   "sends an app sign-in on the linked tunnel to the hosted app, and a link to its own page",
   () =>
     Effect.gen(function* () {
-      const handoff = (tunnelHostname: string, peerLink = false) =>
+      const handoff = (tunnelHostname: string, peerLink = false, override = true) =>
         withRoutes(
           (handler) =>
             Effect.gen(function* () {
@@ -749,11 +754,14 @@ it.effect(
               return { location: response.headers.get("location")!, query: query.toString() };
             }),
           { ...notLinked, linked: true, tunnelHostname },
+          override ? { T3CODE_HOSTED_APP_URL: "https://portal.example.com" } : {},
         );
 
+      const selfHosted = yield* handoff("box.example.ts.net", false, false);
+      expect(selfHosted.location).toBe(`/connect-agent?${selfHosted.query}`);
       const onTunnel = yield* handoff("box.example.ts.net");
       const hosted = new URL(onTunnel.location);
-      expect(`${hosted.origin}${hosted.pathname}`).toBe("https://app.t3.codes/approve-agent");
+      expect(`${hosted.origin}${hosted.pathname}`).toBe("https://portal.example.com/approve-agent");
       expect(hosted.searchParams.get("environment")).toEqual(expect.any(String));
       hosted.searchParams.delete("environment");
       expect(hosted.searchParams.toString()).toBe(onTunnel.query);
@@ -906,13 +914,18 @@ it("matches loopback redirects on everything but the port, and https redirects e
   expect(matches("https://bot.example/cb", "https://evil.example/cb")).toBe(false);
 });
 
-it.effect(
-  "gives outside clients thread links that do not need T3 Connect when a policy turns it off",
-  () => {
+it.effect.each([
+  { connect: true, hosted: "", origin: ORIGIN },
+  { connect: true, hosted: "https://app.example.com", origin: "https://app.example.com" },
+  { connect: true, hosted: "invalid", origin: ORIGIN },
+  { connect: false, hosted: "https://app.example.com", origin: ORIGIN },
+])(
+  "links MCP clients to $origin (connect=$connect, configured=$hosted)",
+  ({ connect, hosted, origin }) => {
     const layerPolicy = ManagedPolicy.layerTest({
       schemaVersion: 1,
       organization: "Example",
-      limits: { connect: false },
+      limits: { connect },
     });
     const layerAuth = EnvironmentAuth.layer.pipe(
       Layer.provide(layerPolicy),
@@ -937,17 +950,22 @@ it.effect(
       });
       const scope = yield* authenticator.authenticate(
         HttpServerRequest.fromWeb(
-          new Request("http://127.0.0.1:39123/mcp", {
+          at("/mcp", {
             headers: { authorization: `Bearer ${client.token}` },
           }),
         ),
       );
       expect(scope).toBeDefined();
       const link = McpInvocationContext.threadLinkFor(scope!, ThreadId.make("thread-1"));
-      expect(link.startsWith("https://app.t3.codes/")).toBe(false);
+      expect(link).toBe(`${origin}/threads/environment-1/thread-1`);
     }).pipe(
       Effect.provide(
         McpOAuth.layerMcpClientAuthenticator.pipe(
+          Layer.provide(
+            ConfigProvider.layer(
+              ConfigProvider.fromEnv({ env: hosted ? { T3CODE_HOSTED_APP_URL: hosted } : {} }),
+            ),
+          ),
           Layer.provideMerge(layerAuth),
           Layer.provideMerge(layerPolicy),
           Layer.provideMerge(layerSettings),

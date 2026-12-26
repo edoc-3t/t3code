@@ -1,3 +1,4 @@
+import { FORK_DEVICE_KEYS_RPCS } from "./forkDeviceKeys.ts";
 import {
   OrchestrationV2SearchThreadError,
   OrchestrationV2SearchThreadInput,
@@ -2804,6 +2805,7 @@ export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthori
 ) {}
 
 export const WsRpcGroup = RpcGroup.make(
+  ...FORK_DEVICE_KEYS_RPCS,
   WsIssuesListRpc,
   WsIssuesSummariesRpc,
   WsIssuesDetailRpc,

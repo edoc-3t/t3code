@@ -1209,7 +1209,7 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "mobile-app",
     title: msg("Mobile app"),
     to: "/settings/about",
-    searchTerms: [msg("phone tablet iPhone iPad iOS Android App Store Google Play QR")],
+    searchTerms: [msg("phone tablet Android APK GitHub Releases QR")],
   },
   {
     id: "welcome-page",
@@ -1666,6 +1666,16 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/connections",
     searchTerms: [msg("turn off on disable enable local server agents remote only restart")],
     desktopOnly: true,
+  },
+  {
+    id: "your-server",
+    title: msg("Your server"),
+    to: "/settings/access",
+    searchTerms: [
+      msg("self-hosted relay devices discovery join invite visibility computers phones"),
+    ],
+    desktopOnly: true,
+    localBackendManagementOnly: true,
   },
   {
     id: "network-access",

@@ -44,6 +44,11 @@ import { SessionPermissions } from "./access/SessionPermissions";
 import { SettingsDragHandle } from "./components/SettingsDragHandle";
 import { SettingsSection } from "./components/SettingsSection";
 
+function isDeviceRoute(route: ConnectionRoute) {
+  const profile = Option.getOrNull(route.profile);
+  return profile?._tag === "BearerConnectionProfile" && profile.authorization === "t3x-device";
+}
+
 const ICON_SIZE = Platform.OS === "android" ? 24 : 22;
 const REMOVE_SIZE = 20;
 
@@ -210,7 +215,11 @@ export function EnvironmentRoutesSection({
               if (!cancelled) move(index, dropIndex(index, translation));
             }}
             onStep={(direction) => move(index, direction === "up" ? index - 1 : index + 1)}
-            onRemove={canRemoveRoute(routes, route) ? () => confirmRemove(route) : undefined}
+            onRemove={
+              !isDeviceRoute(route) && canRemoveRoute(routes, route)
+                ? () => confirmRemove(route)
+                : undefined
+            }
             pairingRouteId={pairingRouteId}
             onPairDirectly={
               canMintDirectPairing && isRelayLearnedRoute(route)
@@ -250,9 +259,11 @@ function RouteRow(props: {
   const label = connectionRouteLabelText(route, messages);
   const address = connectionRouteAddress(route);
   const refusedHint =
-    props.refused && address !== null
-      ? gt`The host refused this device's sign-in. Pair this address again with Add route.`
-      : null;
+    props.refused && isDeviceRoute(route)
+      ? gt`Refresh the device list in Settings → Self-hosted server.`
+      : props.refused && address !== null
+        ? gt`The host refused this device's sign-in. Pair this address again with Add route.`
+        : null;
   const style = useAnimatedStyle(() => ({
     transform: [
       {

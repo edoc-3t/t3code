@@ -45,6 +45,7 @@ const decodeSentBatch = Schema.decodeSync(SentBatch);
 
 interface Harness {
   readonly env?: NodeJS.ProcessEnv;
+  readonly collector?: boolean;
   readonly policy?: ManagedPolicyDocument;
   readonly settings?: Partial<Pick<Settings, "telemetryTier" | "telemetryTierUpdatedAt">>;
   /** The status the endpoint answers each send with, in order; the last one repeats. */
@@ -58,7 +59,14 @@ const sentBy = <E>(
   program: (
     analytics: AnalyticsService.AnalyticsService["Service"],
   ) => Effect.Effect<void, E, never>,
-  { env = {}, policy, settings = {}, statuses = [204], holdFirstSend }: Harness = {},
+  {
+    env = {},
+    collector = true,
+    policy,
+    settings = {},
+    statuses = [204],
+    holdFirstSend,
+  }: Harness = {},
 ) =>
   Effect.gen(function* () {
     const requests: Array<HttpClientRequest.HttpClientRequest> = [];
@@ -79,7 +87,7 @@ const sentBy = <E>(
               ServerConfig.ServerConfig.layerTest(process.cwd(), { prefix: "t3-telemetry-" }),
               ConfigProvider.layer(
                 ConfigProvider.fromUnknown({
-                  T3CODE_TELEMETRY_HOST: "http://localhost",
+                  ...(collector ? { T3CODE_TELEMETRY_HOST: "http://localhost" } : {}),
                   // A name its user chose; only the family may leave the machine.
                   WSL_DISTRO_NAME: "Acme-Client-Secret-Ubuntu",
                 }),
@@ -89,7 +97,7 @@ const sentBy = <E>(
               Layer.succeed(HostProcess.Architecture, "arm64"),
               Layer.succeed(HttpClient.HttpClient, client),
               ManagedPolicy.layerTest(policy),
-              ServerSettings.layerTest(settings),
+              ServerSettings.layerTest({ telemetryTier: "minimal", ...settings }),
             ),
           ),
         ),
@@ -119,6 +127,29 @@ const TURN = {
 };
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService", (it) => {
+  it.effect("a previous opt-in cannot send events without a self-hosted collector", () =>
+    Effect.gen(function* () {
+      const batches = yield* sentBy(
+        (analytics) =>
+          Effect.gen(function* () {
+            assert.deepInclude(yield* analytics.status, {
+              effectiveTier: "off",
+              lockedBy: "environment",
+              lockDetail: "T3CODE_TELEMETRY_HOST",
+            });
+            assert.isFalse(yield* analytics.record("provider.turn.completed", TURN));
+            yield* analytics.flush;
+          }),
+        {
+          collector: false,
+          env: { T3CODE_TELEMETRY_ENABLED: "1" },
+          settings: { telemetryTier: "full" },
+        },
+      );
+      assert.lengthOf(batches, 0);
+    }),
+  );
+
   it.effect("Minimal keeps only the listed fields and sends them in batches of one tier", () =>
     Effect.gen(function* () {
       const batches = yield* sentBy((analytics) =>
@@ -493,7 +524,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
           Layer.provide(
             Layer.mergeAll(
               ServerConfig.ServerConfig.layerTest(process.cwd(), { prefix: "t3-telemetry-" }),
-              Layer.succeed(HostProcess.Environment, {}),
+              ConfigProvider.layer(
+                ConfigProvider.fromUnknown({ T3CODE_TELEMETRY_HOST: "http://localhost" }),
+              ),
+              Layer.succeed(HostProcess.Environment, { T3CODE_TELEMETRY_TIER: "minimal" }),
               Layer.succeed(
                 HttpClient.HttpClient,
                 HttpClient.make(() => Effect.never),

@@ -7,6 +7,7 @@ import {
 import {
   AuthProvidersManageScope,
   AuthRelayReadScope,
+  AuthEnvironmentMaintainScope,
   AuthRelayWriteScope,
   AuthTerminalOperateScope,
   AuthOrchestrationOperateScope,
@@ -174,9 +175,12 @@ export function WelcomePage({
   // The same access Settings → Sharing & access checks.
   const canReadRelay = useEnvironmentScope(environmentId, AuthRelayReadScope);
   const canWriteRelay = useEnvironmentScope(environmentId, AuthRelayWriteScope);
+  const canManageLocalServer = useEnvironmentScope(environmentId, AuthEnvironmentMaintainScope);
+  const selfHosted = isElectron && canManageLocalServer;
   const showPhone = welcomeOffersPhone({
     isPrimary,
     cloud: hasCloudPublicConfig(),
+    selfHosted,
     canShare: canReadRelay && canWriteRelay,
     policy: useManagedPolicy(environmentId),
   });
@@ -358,7 +362,9 @@ export function WelcomePage({
                 )}
               </div>
             ) : null}
-            {projectsOpen && showPhone ? <PhoneSection environmentId={environmentId} /> : null}
+            {projectsOpen && showPhone ? (
+              <PhoneSection environmentId={environmentId} selfHosted={selfHosted} />
+            ) : null}
             <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
               {projectsOpen ? (
                 <span />
@@ -1243,7 +1249,13 @@ function ProjectsSection({
   );
 }
 
-function PhoneSection({ environmentId }: { readonly environmentId: EnvironmentId }) {
+function PhoneSection({
+  environmentId,
+  selfHosted,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly selfHosted: boolean;
+}) {
   const gt = useGT();
   const [open, setOpen] = useState(false);
   return (
@@ -1270,17 +1282,33 @@ function PhoneSection({ environmentId }: { readonly environmentId: EnvironmentId
                 </p>
               </PhoneStep>
               <PhoneStep step={2}>
-                <PhoneConnectLink environmentId={environmentId} />
+                {selfHosted ? (
+                  <>
+                    <p className="text-sm text-foreground">
+                      <T>
+                        Join your server on this computer, then create an invite for your phone.
+                      </T>
+                    </p>
+                    <Button
+                      variant="outline"
+                      size="xs"
+                      render={<Link to="/settings/access" hash="your-server" />}
+                    >
+                      {gt`Your server`}
+                    </Button>
+                  </>
+                ) : (
+                  <PhoneConnectLink environmentId={environmentId} />
+                )}
               </PhoneStep>
             </ol>
-            {/* One code for both stores: the link opens the store that matches the phone. */}
             <div className="shrink-0 rounded-lg bg-white p-1.5">
               <QRCodeSvg
                 value={MOBILE_APP_URL}
                 size={124}
                 level="M"
                 marginSize={2}
-                title={gt`T3 Code app for iPhone and Android`}
+                title={gt`Download the Android app`}
               />
             </div>
           </div>

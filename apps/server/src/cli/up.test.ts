@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
+import { hostShellWord } from "./invocation.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import * as Cause from "effect/Cause";
@@ -24,10 +25,16 @@ const none = Option.none<boolean>();
 
 it.each([
   {
-    label: "a new machine starts from T3 Connect and asks",
+    label: "a new machine keeps cloud access off and asks",
     setup: { installed: false, connect: false, lan: false },
     flags: { connect: none, lan: none },
-    expected: { routes: { connect: true, lan: false }, ask: ["connect", "lan"] },
+    expected: { routes: { connect: false, lan: false }, ask: ["connect", "lan"] },
+  },
+  {
+    label: "a joined machine needs neither T3 Connect nor a LAN listener",
+    setup: { installed: false, selfHosted: true, connect: false, lan: false },
+    flags: { connect: none, lan: none },
+    expected: { routes: { connect: false, lan: false }, ask: [] },
   },
   {
     label: "a build without T3 Connect never offers it",
@@ -180,6 +187,17 @@ it.layer(
       envAfter: "T3CODE_LAN=true\n",
     },
     {
+      label: "a self-hosted HTTPS route starts the service without opening the LAN or T3 Connect",
+      installed: false,
+      env: "",
+      args: ["--public-url", "https://code.example.com"],
+      installs: 1,
+      restarts: 0,
+      prints: ["--base-url https://code.example.com"],
+      omits: "Remote access is off",
+      envAfter: "T3CODE_LAN=false\n",
+    },
+    {
       label: "a new service starts with its settings",
       installed: false,
       env: "",
@@ -321,7 +339,11 @@ it.layer(
         ),
       );
       for (const line of input.prints ?? []) {
-        expect(lines.join("\n")).toContain(line.replace("<baseDir>", baseDir));
+        expect(lines.join("\n")).toContain(
+          line
+            .replace("--base-dir", hostShellWord(yield* HostProcess.Platform, "--base-dir"))
+            .replace("<baseDir>", hostShellWord(yield* HostProcess.Platform, baseDir)),
+        );
       }
       if (input.omits !== undefined) {
         expect(lines.join("\n")).not.toContain(input.omits);

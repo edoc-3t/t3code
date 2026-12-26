@@ -1,3 +1,5 @@
+import type { SelfHostBridge, SelfHostState } from "@t3tools/shared/selfHost"; // fork: self-hosted connection
+import * as SelfHostIpcChannels from "./selfHost/selfHostChannels.ts"; // fork: self-hosted connection
 import type {
   DesktopBridge,
   DesktopPreviewAnnotationVoiceEvent,
@@ -625,3 +627,19 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     },
   },
 } satisfies DesktopBridge);
+
+// fork: self-hosted connection
+contextBridge.exposeInMainWorld(SelfHostIpcChannels.SELF_HOST_BRIDGE_GLOBAL, {
+  getState: () => ipcRenderer.invoke(SelfHostIpcChannels.GET_SELF_HOST_STATE_CHANNEL),
+  setPublicUrls: (urls) =>
+    ipcRenderer.invoke(SelfHostIpcChannels.SET_SELF_HOST_PUBLIC_URLS_CHANNEL, urls),
+  setTunnel: (input) => ipcRenderer.invoke(SelfHostIpcChannels.SET_SELF_HOST_TUNNEL_CHANNEL, input),
+  restartTunnel: () => ipcRenderer.invoke(SelfHostIpcChannels.RESTART_SELF_HOST_TUNNEL_CHANNEL),
+  onState: (listener) => {
+    const wrapped = (_event: Electron.IpcRendererEvent, state: SelfHostState) => listener(state);
+    ipcRenderer.on(SelfHostIpcChannels.SELF_HOST_STATE_CHANNEL, wrapped);
+    return () => {
+      ipcRenderer.removeListener(SelfHostIpcChannels.SELF_HOST_STATE_CHANNEL, wrapped);
+    };
+  },
+} satisfies SelfHostBridge);

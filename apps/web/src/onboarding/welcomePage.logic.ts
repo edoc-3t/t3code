@@ -132,15 +132,17 @@ export function isBrokenVersion(provider: ServerProvider) {
 export function welcomeOffersPhone(input: {
   readonly isPrimary: boolean;
   readonly cloud: boolean;
+  readonly selfHosted?: boolean;
   // Relay read and write access, which sharing this computer through T3 Connect needs.
   readonly canShare: boolean;
   readonly policy: ManagedPolicySummary | undefined;
 }) {
   return (
     input.isPrimary &&
-    input.cloud &&
-    input.canShare &&
     managedCapabilityDenial(input.policy, "remoteClients") === undefined &&
-    managedCapabilityDenial(input.policy, "connect") === undefined
+    (input.selfHosted === true ||
+      (input.cloud &&
+        input.canShare &&
+        managedCapabilityDenial(input.policy, "connect") === undefined))
   );
 }

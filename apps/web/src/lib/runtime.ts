@@ -16,6 +16,7 @@ import {
   resolveRelayTracingConfig,
 } from "../cloud/publicConfig";
 import * as ClientTracer from "../observability/clientTracer";
+import * as DeviceKeys from "../fork/deviceKeysRuntime";
 
 function configuredRelayUrl(): string {
   return resolveCloudPublicConfig().relayUrl ?? "http://relay.invalid";
@@ -40,7 +41,8 @@ type RuntimeLayerSource =
   | typeof Socket.layerWebSocketConstructorGlobal
   | typeof layerRelayTracing
   | typeof ClientTracer.layer
-  | ReturnType<typeof ManagedRelayLayer.layer>;
+  | ReturnType<typeof ManagedRelayLayer.layer>
+  | typeof DeviceKeys.layer;
 
 // A ManagedRuntime keeps a failed build forever. Provide this layer directly where a later attempt
 // must recover, such as after the desktop app had no address for its server yet.
@@ -73,8 +75,14 @@ const layerRuntime = Layer.mergeAll(
   Socket.layerWebSocketConstructorGlobal,
   ClientTracer.layer,
   layerRelayTracing,
-  ManagedRelayLayer.layer(configuredRelayUrl()).pipe(
-    Layer.provide(Layer.mergeAll(layerHttpClient, Dpop.layer)),
+  // A self-hosted session uses the local DPoP signer even when Connect is not configured.
+  DeviceKeys.layer.pipe(
+    Layer.provide(layerHttpClient),
+    Layer.provideMerge(
+      ManagedRelayLayer.layer(configuredRelayUrl()).pipe(
+        Layer.provide(Layer.mergeAll(layerHttpClient, Dpop.layer)),
+      ),
+    ),
   ),
 );
 

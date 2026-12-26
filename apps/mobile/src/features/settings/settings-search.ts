@@ -16,6 +16,13 @@ const SETTINGS_SEARCH_TERMS = {
     "clerk",
     msg({ context: "settings search keyword" })`connect`,
   ],
+  SettingsServerDevices: [
+    msg("Join your server"),
+    msg("Scan QR code"),
+    msg("Paste invite"),
+    msg("Rename this phone"),
+    msg({ context: "settings search keyword" })`devices`,
+  ],
   SettingsEnvironments: [
     msg({ context: "settings search keyword" })`servers`,
     msg({ context: "settings search keyword" })`connections`,

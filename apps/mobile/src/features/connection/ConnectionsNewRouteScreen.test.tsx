@@ -11,6 +11,7 @@ const { Children, harness } = vi.hoisted(() => ({
     connectPress: vi.fn(),
     isFocused: true,
     navigation: {
+      navigate: vi.fn(),
       canGoBack: () => true,
       goBack: vi.fn(),
       dispatch: vi.fn(),
@@ -51,6 +52,14 @@ vi.mock("expo-camera", () => ({
 vi.mock("expo-haptics", () => ({
   notificationAsync: harness.haptics,
   NotificationFeedbackType: { Success: "success", Error: "error" },
+}));
+vi.mock("../../fork/deviceKeys/ServerDevicesScreen", () => ({
+  ServerDevicesScreen: () => <div data-testid="server-devices" />,
+}));
+vi.mock("../../components/ui/Button", () => ({
+  Button: ({ label, onPress }: { label: string; onPress: () => void }) => (
+    <button aria-label={label} onClick={onPress} />
+  ),
 }));
 vi.mock("../../components/ui/ListRow", () => ({ ListRow: () => null }));
 vi.mock("../../components/ui/Dialog", () => ({ alert: vi.fn() }));
@@ -131,6 +140,32 @@ vi.mock("../../state/use-remote-environment-registry", () => ({
 }));
 
 import { ConnectionsNewRouteScreen } from "./ConnectionsNewRouteScreen";
+
+it("offers joining a self-hosted server from Add and keeps direct pairing separate", () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.stubGlobal("__DEV__", false);
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const render = (mode?: string) =>
+    act(() => root.render(<ConnectionsNewRouteScreen route={{ params: { mode } }} />));
+  try {
+    render();
+    const server = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Self-hosted server"]',
+    )!;
+    act(() => server.click());
+    expect(harness.navigation.navigate).toHaveBeenCalledWith("ConnectionsNew", { mode: "server" });
+    render("server");
+    expect(container.querySelector('[data-testid="server-devices"]')).not.toBeNull();
+    expect(container.querySelector('input[aria-label="Address"]')).toBeNull();
+    render("direct");
+    expect(container.querySelector('button[aria-label="Self-hosted server"]')).toBeNull();
+    expect(container.querySelector('input[aria-label="Address"]')).not.toBeNull();
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
 
 it("splits a pasted pairing link and preserves the code during address edits", () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;

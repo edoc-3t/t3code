@@ -1,3 +1,4 @@
+import * as DesktopSelfHost from "./selfHost/DesktopSelfHost.ts";
 import * as MacPermissions from "./permissions/MacPermissions.ts";
 import { handleStdioError } from "./app/stdioErrors.ts";
 
@@ -152,6 +153,7 @@ const layerElectron = Layer.mergeAll(
 );
 
 const layerDesktopFoundation = Layer.mergeAll(
+  DesktopSelfHost.layer,
   MacPermissions.layer,
   DesktopManagedPolicy.layer,
   DesktopState.layer,

@@ -9,6 +9,7 @@ import * as ManagedRelayLayer from "../features/cloud/managedRelayLayer";
 import { resolveCloudPublicConfig } from "../features/cloud/publicConfig";
 import * as Tracing from "../features/observability/tracing";
 import * as NativeWebSocket from "../native/nativeWebSocket";
+import * as DeviceKeys from "../fork/deviceKeys/deviceKeysRuntime";
 import * as Persistence from "../persistence/layer";
 import { disposeOnFoundationReplace, type FoundationHotModule } from "./foundation-fast-refresh";
 import { isProtectedDataAvailableSync, whenProtectedDataAvailable } from "./protectedData";
@@ -25,12 +26,13 @@ type RuntimeLayerSource =
   | ReturnType<typeof ManagedRelayLayer.layer>
   | typeof NativeWebSocket.layer
   | typeof Dpop.layer
+  | typeof DeviceKeys.layer
   | typeof layerHttpClient
   | typeof Persistence.layer
   | typeof Tracing.layer;
 
 const layerRuntime = Layer.merge(
-  ManagedRelayLayer.layer(configuredRelayUrl()),
+  DeviceKeys.layer.pipe(Layer.provideMerge(ManagedRelayLayer.layer(configuredRelayUrl()))),
   NativeWebSocket.layer,
 ).pipe(
   Layer.provideMerge(Dpop.layer),
