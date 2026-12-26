@@ -1044,6 +1044,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       );
       assert.equal(config.appId, "io.github.edoc3t.desktop");
       assert.equal(config.productName, "EDoc 3T");
+      assert.notProperty(config, "afterPack");
       assert.equal(config.artifactName, "EDoc-3T-${version}-win-${arch}.${ext}");
     }),
   );

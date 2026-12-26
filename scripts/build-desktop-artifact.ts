@@ -2965,7 +2965,16 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   officeUnpack: readonly string[] = [],
 ) {
   const buildConfig: Record<string, unknown> = {
-    afterPack: (yield* Path.Path).join(yield* RepoRoot, "scripts/prepare-server-compile-cache.cjs"),
+    // Native Windows builds would ship hundreds of loose cache files in NSIS.
+    // Use the same first-run cache as cross-built Windows packages.
+    ...(platform === "win"
+      ? {}
+      : {
+          afterPack: (yield* Path.Path).join(
+            yield* RepoRoot,
+            "scripts/prepare-server-compile-cache.cjs",
+          ),
+        }),
     appId: platform === "win" ? "io.github.edoc3t.desktop" : DESKTOP_APP_ID,
     productName: resolveDesktopProductName(version, platform),
     artifactName:
