@@ -1,0 +1,150 @@
+name: EDoc 3T release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: edoc-release
+  cancel-in-progress: false
+
+env:
+  DO_NOT_TRACK: "1"
+  EXPO_NO_TELEMETRY: "1"
+
+jobs:
+  version:
+    if: github.repository == 'edoc-3t/t3code'
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.parse.outputs.version }}
+      code: ${{ steps.parse.outputs.code }}
+    steps:
+      - id: parse
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})$ ]]
+          code=$((BASH_REMATCH[1]*1000000 + BASH_REMATCH[2]*1000 + BASH_REMATCH[3]))
+          (( code > 0 ))
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+
+  windows:
+    needs: version
+    runs-on: windows-2022
+    timeout-minutes: 60
+    env:
+      EDOC_VERSION: ${{ needs.version.outputs.version }}
+      T3CODE_DESKTOP_UPDATE_REPOSITORY: edoc-3t/t3code
+    steps:
+      - run: git config --global core.longpaths true
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=@t3tools/desktop... --filter=@t3tools/web... --filter=t3... --filter=@t3tools/scripts...
+      - name: Build and verify native Windows x64 installer
+        run: |
+          node scripts/build-desktop-artifact.ts --platform win --target nsis --arch x64 --build-version $env:EDOC_VERSION --output-dir artifacts --verbose
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $exe = "EDoc-3T-$env:EDOC_VERSION-win-x64.exe"
+          Get-Item "artifacts/$exe", "artifacts/$exe.blockmap", artifacts/latest.yml
+          if (!(Select-String -SimpleMatch $exe artifacts/latest.yml)) { throw "Incorrect update manifest" }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows
+          if-no-files-found: error
+          path: |
+            artifacts/EDoc-3T-*.exe
+            artifacts/EDoc-3T-*.exe.blockmap
+            artifacts/latest.yml
+
+  android:
+    needs: version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      APP_VARIANT: production
+      EDOC_VERSION: ${{ needs.version.outputs.version }}
+      EDOC_ANDROID_VERSION_CODE: ${{ needs.version.outputs.code }}
+      EXPO_NO_GIT_STATUS: "1"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=@t3tools/mobile... --filter=@t3tools/scripts...
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Build unsigned APK from source
+        working-directory: apps/mobile
+        run: |
+          vp exec -- expo prebuild --platform android --clean --no-install
+          cd android
+          # Expo's local template also selects the debug key for release builds.
+          sed -i '/^        release {$/,/^        }$/ { /signingConfig signingConfigs.debug/d; }' app/build.gradle
+          ./gradlew :app:assembleRelease --no-daemon --max-workers=3 -PreactNativeArchitectures=arm64-v8a,x86_64
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android
+          if-no-files-found: error
+          path: apps/mobile/android/app/build/outputs/apk/release/app-release-unsigned.apk
+
+  publish:
+    needs: [version, windows, android]
+    environment: edoc-release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      CODE: ${{ needs.version.outputs.code }}
+    steps:
+      # No checkout or project build scripts in the job holding the signing key.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows
+          path: files
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: android
+      - name: Sign APK and verify package identity
+        env:
+          KEYSTORE: ${{ secrets.EDOC_ANDROID_KEYSTORE_BASE64 }}
+          KEY_PASSWORD: ${{ secrets.EDOC_ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          apk="files/EDoc-3T-$VERSION-android.apk"
+          umask 077
+          trap 'rm -f "$RUNNER_TEMP/release.p12"' EXIT
+          printf '%s' "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/release.p12"
+          "$tools/zipalign" -P 16 -f 4 app-release-unsigned.apk aligned.apk
+          "$tools/apksigner" sign --ks "$RUNNER_TEMP/release.p12" --ks-key-alias edoc3t \
+            --ks-pass env:KEY_PASSWORD --key-pass env:KEY_PASSWORD --out "$apk" aligned.apk
+          "$tools/apksigner" verify --print-certs "$apk" | tee certificate.txt
+          grep -iFx "Signer #1 certificate SHA-256 digest: 3cd75fdc82af5e7bc0b9d9cc8b68f2cea41cd12a6fb32bb20f3f2fbb560d74f0" certificate.txt
+          "$tools/zipalign" -c -P 16 4 "$apk"
+          "$tools/aapt" dump badging "$apk" > badging.txt
+          grep -F "package: name='io.github.edoc3t.mobile' versionCode='$CODE' versionName='$VERSION'" badging.txt
+          test "$(unzip -Z1 "$apk" | awk -F/ '$1=="lib"{print $2}' | LC_ALL=C sort -u | paste -sd, -)" = arm64-v8a,x86_64
+      - name: Publish both downloads and Windows update metadata together
+        working-directory: files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          exe="EDoc-3T-$VERSION-win-x64.exe"
+          apk="EDoc-3T-$VERSION-android.apk"
+          grep -Fx "version: $VERSION" latest.yml
+          grep -F "sha512: $(openssl dgst -sha512 -binary "$exe" | openssl base64 -A)" latest.yml
+          sha256sum "$exe" "$exe.blockmap" latest.yml "$apk" > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "EDoc 3T $VERSION" \
+            --notes "Self-hosted EDoc 3T. Windows x64 installer (unsigned, native backend) and signed Android APK (arm64-v8a and x86_64). Separate app identities and data from T3 Code." \
+            "$exe" "$exe.blockmap" latest.yml "$apk" SHA256SUMS
