@@ -15,12 +15,13 @@ permissions:
 
 jobs:
   build:
+    if: inputs.platform == 'win' || inputs.platform == 'linux'
     strategy:
       fail-fast: false
       matrix:
         arch: [x64, arm64]
     # The packaged Electron process must run here to prepare the server bytecode.
-    runs-on: ${{ inputs.platform == 'mac' && (matrix.arch == 'x64' && 'macos-26-intel' || 'macos-26') || inputs.platform == 'win' && (matrix.arch == 'x64' && 'windows-2022' || 'windows-11-arm') || (matrix.arch == 'x64' && 'ubuntu-24.04' || 'ubuntu-24.04-arm') }}
+    runs-on: ${{ inputs.platform == 'win' && (matrix.arch == 'x64' && 'windows-2022' || 'windows-11-arm') || (matrix.arch == 'x64' && 'ubuntu-24.04' || 'ubuntu-24.04-arm') }}
     timeout-minutes: 75
     defaults:
       run:
@@ -54,9 +55,7 @@ jobs:
           node scripts/update-release-package-versions.ts "$APP_VERSION"
           test -s apps/server/dist/client/.vite/manifest.json
           node scripts/apply-web-brand-assets.ts production apps/server/dist/client
-      # Upstream does not ship a Node single-executable on Intel macOS.
       - name: Build and smoke-test standalone CLI
-        if: inputs.platform != 'mac' || matrix.arch == 'arm64'
         run: |
           if [[ $PLATFORM == win ]]; then export PATH="$(cygpath -S):$PATH"; fi
           [[ "$(node -p 'process.arch')" == "$ARCH" ]]
@@ -73,7 +72,6 @@ jobs:
             --resource-monitor-dir mon --iroh-binary "native/iroh/target/$host/release/edoc-iroh$ext"
           node scripts/smoke-cli-archive.ts --archive release-cli/* --expect-version "$APP_VERSION"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: inputs.platform != 'mac' || matrix.arch == 'arm64'
         with:
           name: packages-cli-${{ inputs.platform }}-${{ matrix.arch }}
           if-no-files-found: error
@@ -89,7 +87,6 @@ jobs:
           args=()
           case "$PLATFORM" in
             linux) target=AppImage ;;
-            mac) target=dmg ;;
             win)
               export PATH="$(cygpath -S):$PATH"
               target=nsis
@@ -103,11 +100,6 @@ jobs:
           case "$PLATFORM" in
             linux)
               cp EDoc-3T-*.deb EDoc-3T-*.AppImage latest-linux*.yml ../desktop/ ;;
-            mac)
-              cp EDoc-3T-*.dmg EDoc-3T-*.zip EDoc-3T-*.blockmap ../desktop/
-              name=latest-mac.yml
-              if [[ $ARCH == x64 ]]; then name=latest-mac-x64.yml; fi
-              cp latest-mac.yml "../feeds/$name" ;;
             win)
               cp EDoc-3T-*.exe EDoc-3T-*.exe.blockmap ../desktop/
               cp latest.yml "../feeds/latest-win-$ARCH.yml" ;;
@@ -119,7 +111,7 @@ jobs:
           compression-level: 0
           path: desktop/*
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: inputs.platform != 'linux'
+        if: inputs.platform == 'win'
         with:
           name: feeds-${{ inputs.platform }}-${{ matrix.arch }}
           if-no-files-found: error

@@ -73,13 +73,6 @@ jobs:
       platform: linux
       version: ${{ needs.version.outputs.version }}
 
-  mac:
-    needs: [version, bundle]
-    uses: ./.github/workflows/edoc-desktop.yml
-    with:
-      platform: mac
-      version: ${{ needs.version.outputs.version }}
-
   windows:
     needs: [version, linux]
     uses: ./.github/workflows/edoc-desktop.yml
@@ -88,7 +81,7 @@ jobs:
       version: ${{ needs.version.outputs.version }}
 
   feeds:
-    needs: [mac, windows]
+    needs: windows
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -99,15 +92,16 @@ jobs:
           install-args: --filter=@t3tools/scripts...
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: feeds-*
+          pattern: feeds-win-*
           merge-multiple: true
           path: feeds
-      - run: node scripts/merge-release-update-manifests.ts feeds
+      - name: Merge Windows update manifests
+        run: node scripts/merge-update-manifests.ts --platform win feeds/latest-win-x64.yml feeds/latest-win-arm64.yml feeds/latest.yml
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: packages-feeds
           if-no-files-found: error
-          path: feeds/*.yml
+          path: feeds/latest.yml
 
   android:
     needs: version
@@ -196,17 +190,18 @@ jobs:
         run: |
           files=(
             EDoc-3T-"$VERSION"-win-{arm64,x64}.exe{,.blockmap}
-            EDoc-3T-"$VERSION"-{arm64,x64}.{dmg,zip}{,.blockmap}
             EDoc-3T-{arm64,x86_64}.AppImage EDoc-3T-"$VERSION"-{arm64,amd64}.deb
-            latest.yml latest-mac.yml latest-linux.yml latest-linux-arm64.yml
-            t3-"$VERSION"-{darwin-arm64,linux-arm64,linux-x64}.tar.gz
+            latest.yml latest-linux.yml latest-linux-arm64.yml
+            t3-"$VERSION"-linux-{arm64,x64}.tar.gz
             t3-"$VERSION"-win32-{arm64,x64}.zip
             "EDoc-3T-$VERSION-android.apk" "EDoc-3T-$VERSION-self-host.tar.gz"
           )
           for file in "${files[@]}"; do
             test -s "$file" || { echo "::error::Missing $file"; exit 1; }
           done
-          for feed in latest*.yml; do grep -Fx "version: $VERSION" "$feed"; done
+          for feed in latest*.yml; do
+            grep -Fx -e "version: $VERSION" -e "version: '$VERSION'" "$feed"
+          done
           for exe in EDoc-3T-*.exe; do
             grep -F "sha512: $(openssl dgst -sha512 -binary "$exe" | openssl base64 -A)" latest.yml
           done
@@ -219,7 +214,6 @@ jobs:
 
           - Windows x64 and ARM64 installers include native and WSL backends. The installers and Windows CLI are unsigned.
           - Linux x64 and ARM64 desktop builds are available as AppImage and Debian packages.
-          - macOS Intel and Apple Silicon builds are not Developer ID signed or notarized.
           - Signed Android APK supports arm64-v8a and x86_64.
           - Standalone CLI archives include the runtime, web client and iroh. For x64 WSL, extract the Linux tarball and run `./t3-linux-x64/t3 serve --host 127.0.0.1 --port 3774 --no-browser`. Open http://127.0.0.1:3774 in a browser.
           - Self-hosting archive for the Linux server includes the registry, relay and deployment instructions. Existing deployments can opt in with `--iroh`.
