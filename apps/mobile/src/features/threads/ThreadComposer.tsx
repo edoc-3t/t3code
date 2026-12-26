@@ -187,6 +187,7 @@ export interface ThreadComposerProps {
   readonly selectedThread: EnvironmentThreadShell;
   readonly reportedModelSelection?: ModelSelection | null;
   readonly hasCompactableConversation: boolean;
+  readonly renderContextMeter?: (expanded: boolean) => ReactNode;
   /** Set while the next send compacts the thread first. */
   readonly compactBeforeSend?: {
     readonly tokens: number;
@@ -1353,6 +1354,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   entering={compactEditor.toolbarControlsEntering}
                 >
                   {compactControl}
+                  {props.renderContextMeter?.(compactEditor.isExpanded || compactRowWidth >= 500)}
                   {modelControl}
                 </Animated.View>
                 <ComposerDictationButton

@@ -4236,6 +4236,7 @@ export default function ChatView(props: ChatViewProps) {
             <ChatHeader
               activeThreadEnvironmentId={activeThread.environmentId}
               activeThreadId={activeThread.id}
+              workspaceRoot={activeWorkspaceRoot}
               isServerThread={isServerThread}
               activeThreadTitle={activeThread.title}
               activeThreadLinkOrigin={
@@ -4635,7 +4636,7 @@ export default function ChatView(props: ChatViewProps) {
                                 activeProjectId={activeProject?.id ?? null}
                                 projectName={activeProject?.title}
                                 compactThreadUnavailable={compactThreadUnavailable}
-                                compactDisabled={compactDisabled}
+                                compactDisabled={compactDisabled || hasQueuedTurns}
                                 resolvedTheme={resolvedTheme}
                                 settings={settings}
                                 keybindings={keybindings}

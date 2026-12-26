@@ -1616,6 +1616,29 @@ function coldClaudeThread(threadId = "thread-claude") {
   return { ...thread, providerThreads: [providerThread] };
 }
 
+it("compacts from the context ring without submitting the draft", async () => {
+  const thread = coldClaudeThread("thread-claude-meter");
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    providers: [CLAUDE_PROVIDER],
+  });
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText(`Answer 2 for ${thread.id}.`)).toBeVisible();
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.type(editor, "keep this draft");
+  await page.getByRole("button", { name: "Context window · 25%" }).click();
+  await expect.element(page.getByText("250,000 / 1,000,000 tokens")).toBeVisible();
+  await page.getByRole("button", { name: "Compact now" }).click();
+  await vi.waitFor(() =>
+    expect(
+      dispatchedCommands().flatMap((command) =>
+        command.type === "message.dispatch" ? [command.text] : [],
+      ),
+    ).toEqual(["/compact"]),
+  );
+  await expect.element(editor).toHaveTextContent("keep this draft");
+});
+
 it("sends a Codex follow-up on a cold Claude thread without compacting first", async () => {
   const thread = coldClaudeThread();
   using _environment = installFakeEnvironment([thread], {

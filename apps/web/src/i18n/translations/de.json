@@ -1,4 +1,12 @@
 {
+  "4e93398187ffe236": [["rate"], " tok/s"],
+  "d909e6fa48a76946": "Letzte Runde",
+  "1fb972d0cb05caab": [["used"], " / ", ["max"], " Token"],
+  "a6f780a8df59921f": [["count"], " Ausgabe-Token"],
+  "353f06a88a38cba6": "Jetzt komprimieren",
+  "a6f46b3ff310dda8": "Ergebnisse",
+  "bd1b7dcaebc94718": "Links",
+  "45befddbe5a8053c": "Link konnte nicht geöffnet werden",
   "aba00bc39c08e837": ["Bereits hinzugefügt auf ", ["environments"]],
   "6b938dd7b55e7e27": ["Nicht verfügbar auf ", ["environments"]],
   "a412efdadf33bfca": "Dieses Modell unterstützt Audio. Du kannst Originalaudio in den Spracheinstellungen aktivieren.",

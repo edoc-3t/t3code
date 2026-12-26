@@ -28,6 +28,7 @@ import { HtmlRenderFrame } from "./HtmlRenderFrame";
 import { McpAppFrame } from "./McpAppFrame";
 import { readResponseSubagents, useAssistantMessageText } from "../../state/entities";
 import { MessageCopyButton } from "./MessageCopyButton";
+import { ReplyOutputs } from "./ThreadOutputs";
 import { AssistantCitationSource } from "./AssistantCitationSource";
 import { resolveAssistantMessageCopyState } from "./MessagesTimeline.logic";
 import { cn } from "~/lib/utils";
@@ -123,6 +124,13 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
           <div className="mt-1.5 flex">
             <AssistantStatusBadge status="interrupted" />
           </div>
+        ) : null}
+        {row.showAssistantMeta && row.message.runId && ctx.threadRef ? (
+          <ReplyOutputs
+            threadRef={ctx.threadRef}
+            workspaceRoot={ctx.workspaceRoot}
+            runId={row.message.runId}
+          />
         ) : null}
         {row.showAssistantMeta ? (
           <AssistantMessageMeta
@@ -249,8 +257,16 @@ export function AssistantMetaTimelineRow({
 }: {
   row: Extract<TimelineRow, { kind: "assistant-meta" }>;
 }) {
+  const ctx = use(TimelineRowCtx);
   return (
     <div className="px-1">
+      {row.message.runId && ctx.threadRef ? (
+        <ReplyOutputs
+          threadRef={ctx.threadRef}
+          workspaceRoot={ctx.workspaceRoot}
+          runId={row.message.runId}
+        />
+      ) : null}
       <AssistantMessageMeta
         className="mt-0.5"
         projectedItem={row.projectedItem}

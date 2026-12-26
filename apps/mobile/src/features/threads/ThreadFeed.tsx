@@ -423,6 +423,7 @@ import {
   resolveWorkspaceRelativeFilePath,
 } from "../files/filePath";
 import { useForkFromRun } from "./useForkFromRun";
+import { ReplyOutputs } from "./ThreadOutputs";
 import { resolveUserMessageIntentBadge } from "./userMessageIntentBadge";
 import {
   fileChipClipboardPath,
@@ -2289,6 +2290,14 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
         onPressPreview={props.onPressPreview}
         onPlaybackStart={props.onPlaybackStart}
       />
+      {showAssistantMeta && detailRef && message.runId ? (
+        <ReplyOutputs
+          threadRef={detailRef}
+          runId={message.runId}
+          workspaceRoot={props.workspaceRoot}
+          onLinkPress={props.markdownLinkHandlers.onLinkPress}
+        />
+      ) : null}
       {showAssistantMeta ? (
         <View className="mt-1 flex-row items-center gap-1">
           <CopyTextButton

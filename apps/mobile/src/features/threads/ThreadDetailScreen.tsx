@@ -258,6 +258,7 @@ import {
   ThreadComposer,
   type ThreadComposerProps,
 } from "./ThreadComposer";
+import { ComposerContextMeter } from "./ComposerContextMeter";
 import { ComposerPopoverHost } from "./ComposerPopoverHost";
 import { ThreadFeed, type ThreadFeedHistoryControls } from "./ThreadFeed";
 import { WorkspaceMutationIdProvider } from "./WorkspaceMutationIdProvider";
@@ -1238,6 +1239,20 @@ function ThreadDetailBody(
       : rowsHaveCompactableMessage) ||
     (props.historyControls?.hasMoreHistory === true &&
       props.selectedThread.latestUserMessageAt !== null);
+  const canCompactNow =
+    canRunThreadCommand &&
+    hasCompactableConversation &&
+    props.connectionStateLabel === "connected" &&
+    props.creationState === null &&
+    !props.missingWorkspace &&
+    !props.isCompacting &&
+    !props.activeThreadBusy &&
+    !props.runlessWorkActive &&
+    props.selectedThreadQueueCount === 0 &&
+    queuedCount === 0 &&
+    props.serverConfig?.providers
+      .find((provider) => provider.instanceId === props.selectedThread.modelSelection.instanceId)
+      ?.slashCommands.some((command) => command.name === "compact") === true;
   const composerOverlapHeight =
     composerHeight ??
     COMPOSER_COLLAPSED_CHROME +
@@ -2347,6 +2362,18 @@ function ThreadDetailBody(
                         environmentLabel={props.environmentLabel}
                         selectedThread={props.selectedThread}
                         compactBeforeSend={props.compactBeforeSend ?? null}
+                        renderContextMeter={(expanded) =>
+                          props.selectedThreadDetailRef &&
+                          !props.draftMode &&
+                          props.queuedRunEdit === null ? (
+                            <ComposerContextMeter
+                              threadRef={props.selectedThreadDetailRef}
+                              expanded={expanded}
+                              disabled={!canCompactNow}
+                              onCompact={() => props.onSendCommand("/compact")}
+                            />
+                          ) : null
+                        }
                         hasCompactableConversation={
                           hasCompactableConversation && !props.isCompacting
                         }

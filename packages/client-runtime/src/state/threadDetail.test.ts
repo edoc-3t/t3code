@@ -628,6 +628,45 @@ describe("derived thread state through a streamed message", () => {
     payload: message,
   });
 
+  it("publishes the same run outputs to the reply and its thread only after completion", () => {
+    const text = "[report](./report.md) http://localhost:3000";
+    const run = { ...queuedRun, id: runId, ordinal: 1 };
+    const state = (done: boolean) => {
+      const status = done ? "completed" : "running";
+      const projection: OrchestrationV2ThreadProjection = {
+        ...withItem({ ...assistant, status, text, streaming: !done }, later, {
+          ...streamed,
+          text,
+          streaming: !done,
+        }),
+        runs: [{ ...run, status, startedAt: v2Now, completedAt: done ? later : null }],
+      };
+      return AsyncResult.success({
+        ...EMPTY_ENVIRONMENT_THREAD_STATE,
+        data: Option.some(projection),
+      });
+    };
+    const source = Atom.make(state(false));
+    const details = createEnvironmentThreadDetailAtoms(() => source);
+    const thread = details.outputsAtom(ref, "/work");
+    const reply = details.runOutputsAtom(ref, "/work", runId);
+    const registry = AtomRegistry.make();
+    try {
+      registry.mount(thread);
+      registry.mount(reply);
+      expect(registry.get(reply)).toEqual({ files: [], links: [] });
+      registry.set(source, state(true));
+      expect(registry.get(reply)).toBe(registry.get(thread).byRunId.get(runId));
+      expect(registry.get(reply).files.map((file) => file.path)).toEqual(["/work/report.md"]);
+      expect(registry.get(reply).links.map((link) => link.url)).toEqual(["http://localhost:3000"]);
+      expect(registry.get(details.outputsAtom(ref, "/other")).files[0]?.path).toBe(
+        "/other/report.md",
+      );
+    } finally {
+      registry.dispose();
+    }
+  });
+
   it("keeps the queue workflow through streamed text and follows a queued message edit", () => {
     using thread = setup();
     const first = thread.queue();

@@ -293,6 +293,7 @@ import {
   type ComposerStopHandle,
 } from "./ComposerPrimaryActions";
 import { ComposerFooterPrimaryActions } from "./ComposerFooterControls";
+import { ComposerContextMeter } from "./ComposerContextMeter";
 import { FileLinkOpenerContext } from "../files/fileLinkOpener";
 import { openFileLinkFromChat } from "../files/FilePreviewDialog";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
@@ -5554,6 +5555,20 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   >
                     {composerControls}
                   </div>
+                  {activeThreadId && !isEditingQueuedMessage ? (
+                    <ComposerContextMeter
+                      threadRef={routeThreadRef}
+                      compact={isComposerPrimaryActionsCompact}
+                      disabled={
+                        compactDisabled ||
+                        !canOperateThread ||
+                        noProviderAvailable ||
+                        isSendBusy ||
+                        phase === "running"
+                      }
+                      onCompact={compactThreadContextStable}
+                    />
+                  ) : null}
                   <ComposerFooterPrimaryActions
                     // Stop state belongs to one thread; the composer stays mounted across threads.
                     key={`${environmentId}:${activeThreadId ?? "new"}`}

@@ -1,4 +1,12 @@
 {
+  "4e93398187ffe236": [["rate"], " tok/s"],
+  "d909e6fa48a76946": "Último turno",
+  "1fb972d0cb05caab": [["used"], " / ", ["max"], " tokens"],
+  "a6f780a8df59921f": [["count"], " tokens de salida"],
+  "353f06a88a38cba6": "Compactar ahora",
+  "a6f46b3ff310dda8": "Resultados",
+  "bd1b7dcaebc94718": "Enlaces",
+  "45befddbe5a8053c": "No se pudo abrir el enlace",
   "aba00bc39c08e837": ["Ya añadido en ", ["environments"]],
   "6b938dd7b55e7e27": ["No disponible en ", ["environments"]],
   "a412efdadf33bfca": "Este modelo admite audio. Puedes activar el audio original en los ajustes de voz.",

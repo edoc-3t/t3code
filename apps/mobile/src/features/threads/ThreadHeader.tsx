@@ -1,5 +1,7 @@
 import { useGT, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
+import { useNavigation } from "@react-navigation/native";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useState } from "react";
 import { View } from "react-native";
 import { atomCommandFailureMessage } from "@t3tools/client-runtime/state/runtime";
@@ -15,6 +17,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { serverEnvironment } from "../../state/server";
+import { environmentThreadDetails } from "../../state/threads";
 import { shellEnvironment } from "../../state/shell";
 import {
   readEnvironmentScope,
@@ -58,6 +61,14 @@ export function ThreadHeader(props: {
   const gt = useGT();
   const m = useMessages();
   const goBack = useWorkspaceBackNavigation();
+  const navigation = useNavigation();
+  const outputRef = props.thread
+    ? scopeThreadRef(props.thread.environmentId, props.thread.id)
+    : null;
+  const outputCount = useAtomValue(
+    environmentThreadDetails.outputsAtom(outputRef, props.cwd),
+    (outputs) => outputs.filesTotal + outputs.linksTotal,
+  );
   const { toggleAuxiliaryPane } = useAdaptiveWorkspaceLayout();
   const { panes } = useWorkspacePaneState();
   const gitMenu = useThreadGitMenuDefinition(props.gitControls);
@@ -128,6 +139,17 @@ export function ThreadHeader(props: {
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
   const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;
   const actions: AppBarAction[] = [];
+  if (outputRef && outputCount > 0) {
+    actions.push({
+      accessibilityLabel: `${gt`Outputs`} · ${outputCount}`,
+      icon: "doc.text",
+      onPress: () =>
+        navigation.navigate("ThreadOutputs", {
+          environmentId: String(outputRef.environmentId),
+          threadId: String(outputRef.threadId),
+        }),
+    });
+  }
   if (props.hasThreadCwd) {
     actions.push({
       accessibilityLabel: filesVisible ? gt`Close files` : gt`Open files`,

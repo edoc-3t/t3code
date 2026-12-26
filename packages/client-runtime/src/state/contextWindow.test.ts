@@ -9,7 +9,8 @@ import {
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import { compactBeforeSendTokens } from "./contextWindow.ts";
+import { compactBeforeSendTokens, deriveLatestContextWindowSnapshot } from "./contextWindow.ts";
+import { lastTurnSpeed } from "./composerUsage.ts";
 import type { ThreadStructure } from "./models.ts";
 import { v2Projection } from "./orchestrationV2TestFixtures.ts";
 
@@ -19,6 +20,79 @@ const claudeOtherHome = ProviderInstanceId.make("claude_other_home");
 const codex = ProviderInstanceId.make("codex");
 const lastTurnAt = "2026-10-30T14:23:02.000Z";
 const returnedAt = "2026-10-30T23:03:21.000Z";
+
+describe("composer usage", () => {
+  const at = (seconds: number) => DateTime.makeUnsafe(seconds * 1000);
+  const turn = {
+    id: "a",
+    status: "completed",
+    startedAt: at(0),
+    completedAt: at(10),
+    turnTokenUsage: {
+      usageScope: "main_agent",
+      usageStatus: "complete",
+      inputTokens: 100,
+      outputTokens: 200,
+      hasSubagents: false,
+    },
+  } as const;
+  const row = (
+    type: "assistant_message" | "reasoning" | "command_execution" | "approval_request",
+    from: number,
+    to: number,
+  ) => ({ item: { type, providerTurnId: turn.id, startedAt: at(from), completedAt: at(to) } });
+
+  it("uses the active provider window when its newest report omits the limit", () => {
+    expect(
+      deriveLatestContextWindowSnapshot(
+        [],
+        { usedTokens: 250, updatedAt: lastTurnAt },
+        {
+          id: ProviderThreadId.make("thread"),
+          updatedAt: at(0),
+          contextUsage: { usedTokens: 8, maxTokens: 1000 },
+        },
+      ),
+    ).toMatchObject({ usedTokens: 250, maxTokens: 1000, usedPercentage: 25 });
+  });
+
+  it("excludes time before output and overlapping tool and approval waits only once", () => {
+    const rows = [
+      row("reasoning", 1, 2),
+      row("approval_request", 4, 7),
+      row("command_execution", 3, 6),
+      row("assistant_message", 7, 12),
+    ];
+    expect(lastTurnSpeed([turn, { ...turn, status: "running", completedAt: null }], rows)).toEqual({
+      outputTokens: 200,
+      rate: 40,
+    });
+  });
+
+  it("hides unmeasurable, local and partial reports instead of reusing stale speed", () => {
+    const rows = [row("assistant_message", 1, 10)];
+    expect(lastTurnSpeed([turn], [row("assistant_message", 9.9, 10)])).toBeNull();
+    expect(
+      lastTurnSpeed(
+        [{ ...turn, turnTokenUsage: { ...turn.turnTokenUsage, localCommand: true } }],
+        rows,
+      ),
+    ).toBeNull();
+    expect(
+      lastTurnSpeed(
+        [
+          turn,
+          {
+            ...turn,
+            completedAt: at(20),
+            turnTokenUsage: { ...turn.turnTokenUsage, usageStatus: "partial" },
+          },
+        ],
+        rows,
+      ),
+    ).toBeNull();
+  });
+});
 
 function sendInput(
   overrides: {

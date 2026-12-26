@@ -1,3 +1,4 @@
+import { RunId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type {
   OrchestrationV2ConversationMessage,
@@ -7,9 +8,12 @@ import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import { EMPTY_RUN_OUTPUTS } from "../outputs/runOutputs.ts";
+import { createThreadOutputsDeriver, EMPTY_THREAD_OUTPUTS } from "../outputs/threadOutputs.ts";
 import { runAtomCommand } from "./runtime.ts";
 import type { createThreadEnvironmentAtoms } from "./threadCommands.ts";
 import { sameData, sameDataIgnoring } from "./sameData.ts";
+import { composerUsage } from "./composerUsage.ts";
 
 import {
   canForkFromRun,
@@ -54,6 +58,7 @@ import {
 } from "./orchestrationV2Projection.ts";
 
 const NO_FORK = Atom.make(null);
+const NO_OUTPUTS = Atom.make(EMPTY_THREAD_OUTPUTS);
 const EMPTY_VISIBLE_TURN_ITEMS: OrchestrationV2ThreadProjection["visibleTurnItems"] = Object.freeze(
   [],
 );
@@ -1056,6 +1061,42 @@ export function createEnvironmentThreadDetailAtoms<E>(
     makeCheckpointSummariesSelector,
   );
 
+  // Only a structural change or a checkpoint should refresh the outputs. Read the
+  // finished messages once, without subscribing to every streamed text delta.
+  const outputsAtomFamily = Atom.family((key: string) => {
+    const separator = key.lastIndexOf("\u0000");
+    const thread = key.slice(0, separator);
+    const cwd = key.slice(separator + 1);
+    const derive = createThreadOutputsDeriver();
+    return Atom.make((get) => {
+      if (get(quietThreadAtomFamily(thread)) === null) return EMPTY_THREAD_OUTPUTS;
+      const summaries = get(checkpointSummariesAtomFamily(thread));
+      const full = get.once(threadAtomFamily(thread));
+      if (full === null) return EMPTY_THREAD_OUTPUTS;
+      const checkpointFilesByRunId = new Map<RunId, ThreadCheckpointSummary["files"]>();
+      for (const { runId, files } of summaries) {
+        const previous = checkpointFilesByRunId.get(runId);
+        checkpointFilesByRunId.set(runId, previous ? [...previous, ...files] : files);
+      }
+      return derive({
+        runs: full.projection.runs,
+        turnItems: full.projection.turnItems,
+        checkpointFilesByRunId,
+        cwd: cwd || undefined,
+      });
+    }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-outputs:${key}`));
+  });
+
+  const runOutputsAtomFamily = Atom.family((key: string) => {
+    const separator = key.lastIndexOf("\u0000");
+    const outputs = outputsAtomFamily(key.slice(0, separator));
+    const runId = RunId.make(key.slice(separator + 1));
+    return Atom.make((get) => get(outputs).byRunId.get(runId) ?? EMPTY_RUN_OUTPUTS).pipe(
+      Atom.setIdleTTL(0),
+      Atom.withLabel(`environment-run-outputs:${key}`),
+    );
+  });
+
   const lastVisitedAtAtomFamily = Atom.family((key: string) =>
     Atom.make(
       (get) =>
@@ -1110,6 +1151,19 @@ export function createEnvironmentThreadDetailAtoms<E>(
     ),
   );
 
+  const composerUsageAtomFamily = Atom.family((key: string) =>
+    Atom.make((get) => {
+      const thread = get(quietThreadAtomFamily(key));
+      return thread
+        ? composerUsage(thread.projection, get(quietVisibleTurnItemsAtomFamily(key)))
+        : null;
+    }).pipe(
+      Atom.withEquality(sameData),
+      Atom.setIdleTTL(0),
+      Atom.withLabel(`composer-usage:${key}`),
+    ),
+  );
+
   const workspaceMutationIdAtomFamily = Atom.family((key: string) =>
     Atom.make((get) =>
       deriveWorkspaceMutationId(
@@ -1133,6 +1187,10 @@ export function createEnvironmentThreadDetailAtoms<E>(
     turnSubagentsAtom: (ref: ScopedThreadRef) => turnSubagentsAtomFamily(threadKey(ref)),
     checkpointSummariesAtom: (ref: ScopedThreadRef) =>
       checkpointSummariesAtomFamily(threadKey(ref)),
+    outputsAtom: (ref: ScopedThreadRef | null, cwd: string | null | undefined) =>
+      ref === null ? NO_OUTPUTS : outputsAtomFamily(`${threadKey(ref)}\u0000${cwd ?? ""}`),
+    runOutputsAtom: (ref: ScopedThreadRef, cwd: string | null | undefined, runId: RunId) =>
+      runOutputsAtomFamily(`${threadKey(ref)}\u0000${cwd ?? ""}\u0000${runId}`),
     stateAtom: (ref: ScopedThreadRef) => threadStateValueAtomFamily(threadKey(ref)),
     threadAtom: (ref: ScopedThreadRef) => threadAtomFamily(threadKey(ref)),
     latestForkTargetAtom: (ref: ScopedThreadRef | null) =>
@@ -1163,6 +1221,7 @@ export function createEnvironmentThreadDetailAtoms<E>(
     errorOptionAtom: (ref: ScopedThreadRef) => errorOptionAtomFamily(threadKey(ref)),
     errorAtom: (ref: ScopedThreadRef) => errorAtomFamily(threadKey(ref)),
     historyAtom: (ref: ScopedThreadRef) => historyAtomFamily(threadKey(ref)),
+    composerUsageAtom: (ref: ScopedThreadRef) => composerUsageAtomFamily(threadKey(ref)),
   };
 }
 

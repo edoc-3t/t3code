@@ -1,4 +1,12 @@
 {
+  "4e93398187ffe236": [["rate"], " tok/s"],
+  "d909e6fa48a76946": "上一轮",
+  "1fb972d0cb05caab": [["used"], " / ", ["max"], " 个 token"],
+  "a6f780a8df59921f": ["输出 ", ["count"], " 个 token"],
+  "353f06a88a38cba6": "立即压缩",
+  "a6f46b3ff310dda8": "产出",
+  "bd1b7dcaebc94718": "链接",
+  "45befddbe5a8053c": "无法打开链接",
   "aba00bc39c08e837": ["已添加到 ", ["environments"]],
   "6b938dd7b55e7e27": ["在 ", ["environments"], " 上不可用"],
   "a412efdadf33bfca": "此模型支持音频。你可以在语音设置中开启原始音频。",
