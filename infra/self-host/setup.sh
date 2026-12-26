@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# 在 VPS 上安装注册表、内置隧道和 HTTPS。默认只启动 registry 和 Caddy。
+# 在 VPS 上安装注册表、内置隧道、iroh 和 HTTPS。
 #
-#   ./setup.sh --domain t3.example.com [--email you@example.com | --no-email] [--frps | --no-frps] [--ntfy | --no-ntfy]
+#   ./setup.sh --domain t3.example.com [--email you@example.com | --no-email] [--iroh | --iroh-qad | --no-iroh] [--frps | --no-frps] [--ntfy | --no-ntfy]
+#   --iroh             启用原生设备中继，不开 UDP。新装默认启用，旧部署保持原设置。--no-iroh 关闭。
+#   --iroh-qad         再开 UDP 7842 地址发现。需先为注册域名准备 iroh-tls/default.crt 和 default.key。
 #   --frps             将电脑子域名转交旧版 frpc 客户端，--no-frps 切回内置隧道。
 #   --ntfy             另启推送服务器，默认关闭。
 #
@@ -11,7 +13,7 @@
 # 这台 VPS 上已经有别的网站时（见 README 的“这台 VPS 上已经有别的网站”）：
 #   T3X_COMPOSE_FILES=docker-compose.yml:docker-compose.host-network.yml ./setup.sh --domain ...
 #   T3X_SITES_DIR      别的网站的 Caddy 站点文件放在哪里（默认是脚本所在目录里的 sites/，相对路径也相对脚本所在目录）
-#   T3X_HOST_REGISTRY_PORT、T3X_HOST_ASK_PORT、T3X_HOST_ROUTER_PORT、T3X_HOST_FRPS_PORT、T3X_HOST_VHOST_PORT、T3X_HOST_NTFY_PORT
+#   T3X_HOST_REGISTRY_PORT、T3X_HOST_ASK_PORT、T3X_HOST_ROUTER_PORT、T3X_HOST_IROH_PORT、T3X_HOST_FRPS_PORT、T3X_HOST_VHOST_PORT、T3X_HOST_NTFY_PORT
 #                      宿主机网络下 Caddy 访问其他服务用的回环端口（默认见 docker-compose.host-network.yml）
 #   --recreate-caddy   Caddy 的定义变了（镜像、挂载、环境变量）时才需要：重建 Caddy，这台 VPS 上别的网站会断几秒；
 #                      不加的话 setup.sh 不动正在跑的 Caddy。配置内容变了（升级、开关推送服务器、改邮箱）只重载，不断网站。
@@ -41,6 +43,7 @@ public_port=443
 ntfy=0
 ntfy_given=0
 frps=""
+iroh=""
 recreate_caddy=0
 dry_run=0
 
@@ -61,6 +64,9 @@ while [ $# -gt 0 ]; do
     --public-port) [ $# -ge 2 ] || fail "--public-port 需要一个值"; public_port=$2; shift 2 ;;
     --frps) frps=1; shift ;;
     --no-frps) frps=0; shift ;;
+    --iroh) iroh=1; shift ;;
+    --iroh-qad) iroh=qad; shift ;;
+    --no-iroh) iroh=0; shift ;;
     --no-ntfy) ntfy=0; ntfy_given=1; shift ;;
     --ntfy) ntfy=1; ntfy_given=1; shift ;;
     --recreate-caddy) recreate_caddy=1; shift ;;
@@ -126,12 +132,34 @@ settle PROJECT COMPOSE_PROJECT_NAME "$(is_set T3X_PROJECT)" "${T3X_PROJECT:-}" t
 settle COMPOSE_FILES COMPOSE_FILE "$(is_set T3X_COMPOSE_FILES)" "${T3X_COMPOSE_FILES:-}" docker-compose.yml
 # Checked before anything is created or written: names without a path, files that exist next to this script.
 [[ $COMPOSE_FILES =~ (^:|::|:$) ]] && fail "T3X_COMPOSE_FILES（${COMPOSE_FILES}）里有空的文件名：用冒号分隔，开头、结尾和中间都不能多一个冒号。"
-IFS=: read -r -a files <<<"$COMPOSE_FILES"
-for file in "${files[@]}"; do
+IFS=: read -r -a requested_files <<<"$COMPOSE_FILES"
+files=()
+for file in "${requested_files[@]}"; do
   [[ $file =~ ^[A-Za-z0-9][A-Za-z0-9._-]*\.ya?ml$ ]] ||
     fail "T3X_COMPOSE_FILES（${COMPOSE_FILES}）里的「${file}」不是一个 compose 文件名：用冒号分隔，只写文件名（相对这个目录），不带路径。"
   [ -f "$SCRIPT_DIR/$file" ] || fail "T3X_COMPOSE_FILES 里的 $SCRIPT_DIR/$file 不存在。"
+  if [ "$file" = docker-compose.iroh-qad.yml ]; then
+    [ -n "$iroh" ] || iroh=qad
+  else
+    files+=("$file")
+  fi
 done
+[ "${#files[@]}" -gt 0 ] || fail "需要提供基础 docker-compose.yml。"
+# Keep older installations unchanged. An explicit --iroh also switches QAD back to HTTPS only.
+if [ -z "$iroh" ]; then
+  iroh=$(env_value T3X_IROH_ENABLED)
+  if [ -z "$iroh" ]; then
+    if [ -f "$env_file" ]; then iroh=0; else iroh=1; fi
+  fi
+  [[ "$iroh" = 0 || "$iroh" = 1 ]] || fail "T3X_IROH_ENABLED 只能是 0 或 1。"
+fi
+qad=0
+if [ "$iroh" = qad ]; then
+  iroh=1
+  qad=1
+  files+=(docker-compose.iroh-qad.yml)
+fi
+COMPOSE_FILES=$(IFS=:; echo "${files[*]}")
 
 # An absolute path: compose takes a bare name for a volume, and reads $, # and : in .env and in volumes itself.
 absolute() {
@@ -149,6 +177,14 @@ local_trial=0
 case ":$COMPOSE_FILES:" in
   *:docker-compose.test.yml:*) local_trial=1 ;;
 esac
+if [ "$qad" = 1 ]; then
+  [ "$local_trial" = 0 ] || fail "本地试用只允许回环连接，不可开启 --iroh-qad。"
+  if [ "$dry_run" = 0 ]; then
+    for file in default.crt default.key; do
+      [ -s "$DATA_DIR/iroh-tls/$file" ] || fail "请先准备 $DATA_DIR/iroh-tls/$file，或改用 --iroh。"
+    done
+  fi
+fi
 
 # The production compose file publishes 80 and 443 on every interface and asks Let's Encrypt for certificates.
 if [ "$(uname -s)" = Darwin ] && [ "$local_trial" = 0 ] && [ "$dry_run" = 0 ]; then
@@ -177,7 +213,7 @@ if [ "$email_given" = 0 ]; then
 elif [ "$(env_value ACME_EMAIL)" != "$email" ] && [ -f "$env_file" ]; then
   echo "提示：邮箱和已有的 $env_file 里不同，这次按新值「${email:-不要邮箱}」来（原来是「$(env_value ACME_EMAIL)」）。" >&2
 fi
-# A saved profile records an explicit opt-in. Fresh installs use only the built-in tunnel.
+# A saved profile records an explicit opt-in to legacy forwarding.
 if [ -z "$frps" ]; then
   case ",$(env_value COMPOSE_PROFILES)," in *,frps,*) frps=1 ;; *) frps=0 ;; esac
 fi
@@ -216,14 +252,16 @@ fi
 # The ports Caddy uses on the host's loopback with docker-compose.host-network.yml; they go into .env so that
 # `docker compose` by hand and a rerun use the same ones.
 host_ports_text=""
+iroh_host_port=""
 case ":$COMPOSE_FILES:" in
   *:docker-compose.host-network.yml:*)
-    for entry in T3X_HOST_REGISTRY_PORT:17080 T3X_HOST_ASK_PORT:17082 T3X_HOST_ROUTER_PORT:17083 T3X_HOST_FRPS_PORT:17000 T3X_HOST_VHOST_PORT:17088 T3X_HOST_NTFY_PORT:17090; do
+    for entry in T3X_HOST_REGISTRY_PORT:17080 T3X_HOST_ASK_PORT:17082 T3X_HOST_ROUTER_PORT:17083 T3X_HOST_IROH_PORT:17084 T3X_HOST_FRPS_PORT:17000 T3X_HOST_VHOST_PORT:17088 T3X_HOST_NTFY_PORT:17090; do
       key=${entry%%:*}
       settle port "$key" "$(is_set "$key")" "${!key:-}" "${entry##*:}"
       if [[ ! $port =~ ^[0-9]{1,5}$ ]] || [ "$port" -lt 1 ] || [ "$port" -gt 65535 ]; then
         fail "$key 必须是 1 到 65535 之间的端口号"
       fi
+      [ "$key" != T3X_HOST_IROH_PORT ] || iroh_host_port=$port
       host_ports_text="$host_ports_text
 $key=$port"
     done
@@ -246,7 +284,8 @@ compose() {
 }
 
 profiles=""
-[ "$frps" = 0 ] || profiles=frps
+[ "$iroh" = 0 ] || profiles=iroh
+[ "$frps" = 0 ] || profiles=${profiles:+$profiles,}frps
 [ "$ntfy" = 0 ] || profiles=${profiles:+$profiles,}ntfy
 
 env_text="# 由 setup.sh 写入。换域名：删掉这个文件，再运行 setup.sh。
@@ -256,6 +295,8 @@ ACME_EMAIL=$email
 COMPOSE_PROFILES=$profiles
 COMPOSE_PROJECT_NAME=$PROJECT
 COMPOSE_FILE=$COMPOSE_FILES
+T3X_IROH_ENABLED=$iroh
+T3X_IROH_TLS_DIR=$DATA_DIR/iroh-tls
 T3X_NTFY_URL=$ntfy_url
 T3X_NTFY_ENABLED=$ntfy
 T3X_CADDY_CONF_DIR=$CADDY_CONF_DIR
@@ -264,6 +305,10 @@ T3X_SITES_DIR=$SITES_DIR$host_ports_text"
 # What caddy/conf.sh writes: ntfy and the e-mail are the contents of files, never a compose variable.
 conf_args=()
 [ "$local_trial" = 0 ] || conf_args+=(--test)
+if [ "$iroh" = 1 ]; then
+  if [ "$qad" = 1 ]; then conf_args+=(--iroh-qad); else conf_args+=(--iroh); fi
+  [ -z "$iroh_host_port" ] || conf_args+=(--iroh-host-port "$iroh_host_port")
+fi
 [ "$frps" = 0 ] || conf_args+=(--frps)
 [ "$ntfy" = 0 ] || conf_args+=(--ntfy)
 [ -z "$email" ] || conf_args+=(--email "$email")
@@ -300,6 +345,7 @@ conf_digest() {
 # without --no-deps, which would skip frps's wait for a healthy registry (and on compose 2.26+ can recreate unchanged
 # services, docker/compose#12069).
 services=(registry)
+[ "$iroh" = 0 ] || services+=(iroh)
 [ "$frps" = 0 ] || services+=(frps)
 [ "$ntfy" = 0 ] || services+=(ntfy)
 
@@ -313,6 +359,7 @@ if [ "$dry_run" = 1 ]; then
   fi
   echo "将写入 Caddy 的配置目录 $CADDY_CONF_DIR：$SCRIPT_DIR/caddy/conf.sh ${conf_args[*]:-}"
   echo "将运行：docker compose ${compose_args[*]} up -d --build --wait ${services[*]}"
+  [ "$iroh" = 1 ] || echo "如有 iroh 中继容器，将停止并删除该容器。"
   [ "$frps" = 1 ] || echo "如有旧版 frps 容器，将停止并删除该容器。"
   [ "$ntfy" = 1 ] || echo "将停止并删除已有的推送服务器容器（数据卷保留）。"
   if [ "$recreate_caddy" = 1 ]; then
@@ -342,6 +389,9 @@ fi
 
 echo "正在启动服务（第一次构建大约要一分钟）..."
 compose up -d --build --wait "${services[@]}"
+if [ "$iroh" = 0 ] && [ -n "$(compose --profile iroh ps -aq iroh 2>/dev/null)" ]; then
+  compose --profile iroh rm -sf iroh
+fi
 if [ "$frps" = 0 ] && [ -n "$(compose --profile frps ps -aq frps 2>/dev/null)" ]; then
   compose --profile frps rm -sf frps
   echo "已停止旧版 frps。需要兼容旧版 frpc 时请重新运行 setup.sh 并加上 --frps。"
@@ -399,7 +449,8 @@ T3X_DATA_DIR="$DATA_DIR" T3X_COMPOSE_FILES="$COMPOSE_FILES" T3X_PROJECT="$PROJEC
 echo
 echo "第一台电脑加入之前，先确认："
 echo "  * DNS：$domain 和 *.$domain 都指向这台服务器"
-echo "  * 防火墙（包括云厂商控制台里的安全组）放行了 80/tcp 和 443/tcp，其他端口都不需要开"
+echo "  * 防火墙（包括云厂商控制台里的安全组）放行了 80/tcp 和 443/tcp"
+[ "$qad" = 0 ] || echo "  * 已开启 iroh 地址发现，另需放行 7842/udp"
 echo
 echo "邀请第一台电脑：在那台电脑上打开 edoc-3t 的「设置」，搜索 Your server（你的服务器），选「加入我的服务器」，粘贴下面这份邀请："
 echo

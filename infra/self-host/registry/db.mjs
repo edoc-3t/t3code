@@ -51,6 +51,12 @@ CREATE TABLE IF NOT EXISTS devices (
 CREATE UNIQUE INDEX IF NOT EXISTS devices_name_key ON devices (name_key);
 CREATE UNIQUE INDEX IF NOT EXISTS devices_subdomain ON devices (subdomain) WHERE subdomain IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS devices_invite_id ON devices (invite_id) WHERE invite_id IS NOT NULL;
+-- Optional transport bindings have no effect on the existing device schema. Deletion from
+-- any writer (including the CLI) revokes relay admission in the same transaction.
+CREATE TABLE IF NOT EXISTS iroh_endpoints (
+  device_id TEXT PRIMARY KEY REFERENCES devices(id) ON DELETE CASCADE,
+  endpoint_id TEXT UNIQUE NOT NULL CHECK (length(endpoint_id) = 64 AND endpoint_id NOT GLOB '*[^0-9a-f]*')
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS invites (
   id TEXT PRIMARY KEY,
   secret_hash TEXT NOT NULL,
@@ -141,6 +147,7 @@ function rowToDevice(row) {
     jwk: JSON.parse(row.jwk),
     subdomain: row.subdomain ?? null,
     environmentId: row.environment_id ?? null,
+    ...(row.endpoint_id ? { irohEndpointId: row.endpoint_id } : {}),
     createdAt: row.created_at,
     lastSeenAt: row.last_seen_at ?? null,
     lastSyncAt: row.last_sync_at ?? null,
@@ -194,6 +201,7 @@ export class Store {
 
   static open(path) {
     const db = new DatabaseSync(path);
+    db.exec("PRAGMA foreign_keys = ON");
     db.exec("PRAGMA journal_mode = WAL");
     db.exec("PRAGMA busy_timeout = 200");
     const { user_version: version } = db.prepare("PRAGMA user_version").get();
@@ -265,8 +273,40 @@ export class Store {
     return rowToDevice(this.q("SELECT * FROM devices WHERE name_key = ?").get(nameKey(name)));
   }
 
-  listDevices() {
-    return this.q("SELECT * FROM devices ORDER BY created_at, rowid").all().map(rowToDevice);
+  listDevices(includeIroh = false) {
+    const sql = includeIroh
+      ? "SELECT d.*, i.endpoint_id FROM devices d LEFT JOIN iroh_endpoints i ON i.device_id = d.id ORDER BY d.created_at, d.rowid"
+      : "SELECT * FROM devices ORDER BY created_at, rowid";
+    return this.q(sql).all().map(rowToDevice);
+  }
+
+  bindIrohEndpoint(member, endpointId) {
+    return this.writeTx(() => {
+      // A concurrent removal followed by a new join with the same device key is a new membership.
+      const current = this.getDevice(member.id);
+      if (
+        !current ||
+        current.inviteId !== member.inviteId ||
+        current.createdAt !== member.createdAt
+      ) {
+        throw new StoreError("device_unknown");
+      }
+      const owner = this.q("SELECT device_id FROM iroh_endpoints WHERE endpoint_id = ?").get(
+        endpointId,
+      );
+      if (owner?.device_id === member.id) return;
+      if (owner) throw new StoreError("endpoint_taken");
+      this.q(
+        "INSERT INTO iroh_endpoints (device_id, endpoint_id) VALUES (?, ?) ON CONFLICT(device_id) DO UPDATE SET endpoint_id = excluded.endpoint_id",
+      ).run(member.id, endpointId);
+      this.bumpRev();
+    });
+  }
+
+  hasIrohEndpoint(endpointId) {
+    return (
+      this.q("SELECT 1 FROM iroh_endpoints WHERE endpoint_id = ?").get(endpointId) !== undefined
+    );
   }
 
   hasRegisteredSubdomain(label) {

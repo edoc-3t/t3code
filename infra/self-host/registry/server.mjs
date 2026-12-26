@@ -38,6 +38,7 @@ export const MAX_IN_FLIGHT = 128;
 const ONLINE_WINDOW_SECONDS = 90;
 const ENVIRONMENT_ID = /^[A-Za-z0-9._-]{1,128}$/;
 const DEVICE_ID = /^[A-Za-z0-9_-]{43}$/;
+const isEndpointId = (id) => typeof id === "string" && /^[0-9a-f]{64}$/.test(id);
 
 /** The response for each error code. The descriptions are fixed: nothing from the request is echoed. */
 const ERRORS = {
@@ -53,6 +54,7 @@ const ERRORS = {
   kind_mismatch: [409, "The invite is for a different kind of device."],
   name_taken: [409, "The name or subdomain is already taken."],
   device_exists: [409, "This device key is already registered."],
+  endpoint_taken: [409, "This endpoint is already registered."],
   too_many_invites: [409, "Too many open invites."],
   invite_expired: [410, "The invite has expired."],
   rate_limited: [429, "Too many requests."],
@@ -79,6 +81,9 @@ export function loadConfig(env = process.env) {
     domain: host,
     publicPort: port,
     ntfyInstalled: env.T3X_NTFY_ENABLED === "1",
+    irohEnabled: env.T3X_IROH_ENABLED === "1",
+    irohQadEnabled: env.T3X_IROH_QAD_ENABLED === "1",
+    irohAccessPort: number("T3X_IROH_ACCESS_PORT", 8084),
     dbPath: env.T3X_DB_PATH ?? "/data/registry.db",
     bindHost: env.T3X_BIND_HOST ?? "0.0.0.0",
     ingressPort: number("T3X_INGRESS_PORT", 8083),
@@ -161,6 +166,7 @@ const ROUTES = [
   ["GET", /^\/v1\/info$/, "info"],
   ["POST", /^\/v1\/join$/, "join"],
   ["GET", /^\/v1\/devices$/, "devices"],
+  ["POST", /^\/v1\/iroh$/, "bindIroh"],
   ["POST", /^\/v1\/invites$/, "createInvite"],
   ["GET", /^\/v1\/invites$/, "listInvites"],
   ["DELETE", /^\/v1\/invites\/([A-Za-z0-9_-]{11})$/, "deleteInvite"],
@@ -279,6 +285,7 @@ export function createApi({ store, config, now = nowSeconds, log = () => {} }) {
         ? {}
         : { subdomain: seen.subdomain, url: deviceUrl(config, seen.subdomain) }),
       ...(seen.environmentId === null ? {} : { environmentId: seen.environmentId }),
+      ...(seen.irohEndpointId ? { irohEndpointId: seen.irohEndpointId } : {}),
       createdAt: seen.createdAt,
       lastSeenAt: seen.lastSeenAt ?? seen.createdAt,
       ...(seen.lastSyncAt === null ? {} : { lastSyncAt: seen.lastSyncAt }),
@@ -359,6 +366,15 @@ export function createApi({ store, config, now = nowSeconds, log = () => {} }) {
       };
     },
 
+    bindIroh({ req, path, body }) {
+      if (!config.irohEnabled) throw new HttpError("not_found");
+      const { device } = authenticate(req, path, body, { forJoin: false });
+      const { endpointId } = parseJsonObject(body, ["endpointId"], ["endpointId"]);
+      if (!isEndpointId(endpointId)) throw new HttpError("invalid_request");
+      store.bindIrohEndpoint(device, endpointId);
+      return { status: 200, body: { ok: true } };
+    },
+
     devices({ req, path, body }) {
       const { deviceId, device } = authenticate(req, path, body, { forJoin: false });
       store.touch(deviceId, "sync", now());
@@ -366,7 +382,7 @@ export function createApi({ store, config, now = nowSeconds, log = () => {} }) {
       // so a validator keyed on `rev` would freeze them. Clients send no `If-None-Match`; one that
       // does is answered as if it had not.
       const at = now();
-      const all = store.listDevices();
+      const all = store.listDevices(config.irohEnabled);
       // The list is per viewer: a computer hidden from the viewer is not in `devices`, so for the viewer
       // it is as if it had been removed. Its identity (never its name or address) still goes along in
       // `hiddenPeers`, because a computer that hides from this one may still sign in to it and needs its key
@@ -382,6 +398,14 @@ export function createApi({ store, config, now = nowSeconds, log = () => {} }) {
         body: {
           registryId: store.registryId,
           rev: store.rev,
+          ...(config.irohEnabled
+            ? {
+                iroh: {
+                  relayUrl: config.publicOrigin,
+                  ...(config.irohQadEnabled ? { quicPort: 7842 } : {}),
+                },
+              }
+            : {}),
           devices: all
             .filter((d) => isVisibleTo(d, deviceId))
             .map((d) => publicDevice(d, at, deviceId)),
@@ -612,6 +636,38 @@ export function createApiServer(deps) {
   return { server, api };
 }
 
+// Only the relay container calls this port. The relay authenticates its endpoint;
+// each computer still enforces device visibility, assertions and session revocation.
+export function createIrohAccessServer({ store, config, log = () => {} }) {
+  const server = createServer((req, res) => {
+    res.setHeader("cache-control", "no-store");
+    const endpoint = req.headers["x-iroh-endpoint-id"];
+    try {
+      if (
+        config.irohEnabled &&
+        req.method === "POST" &&
+        req.url === "/iroh-access" &&
+        isEndpointId(endpoint) &&
+        store.hasIrohEndpoint(endpoint)
+      ) {
+        res.end("true");
+        return;
+      }
+      res.writeHead(403).end("false");
+    } catch (error) {
+      log({
+        level: "error",
+        event: "iroh_access_failed",
+        message: String(error?.message ?? error),
+      });
+      res.writeHead(503).end("false");
+    }
+  });
+  server.headersTimeout = 5_000;
+  server.requestTimeout = 10_000;
+  return server;
+}
+
 function startMaintenance({ store, api, now, log }) {
   const every = (ms, fn) =>
     setInterval(() => {
@@ -648,6 +704,9 @@ async function main() {
       [relay.ingress, config.ingressPort],
       [plugin, config.pluginPort],
       [ask, config.askPort],
+      ...(config.irohEnabled
+        ? [[createIrohAccessServer({ store, config, log }), config.irohAccessPort]]
+        : []),
     ].map(
       ([listener, port]) =>
         new Promise((resolve, reject) => {

@@ -1,11 +1,12 @@
 # Runs on your VPS. setup.sh writes .env (domain, public origin, e-mail) and starts everything:
 #
 #   registry  device directory, tunnel control and per-computer HTTP router
+#   iroh      native peer relay on the registry origin (new installations; --no-iroh to disable)
 #   frps      optional compatibility profile for old frpc clients (--frps)
 #   caddy     terminates TLS on 80/443 and gets certificates for your domain and each computer's subdomain
 #   ntfy      optional push server for the phone (profile "ntfy"; enable explicitly with --ntfy)
 #
-# Only Caddy publishes ports. The registry, frps and ntfy listen inside the compose network.
+# Only Caddy publishes ports here. The optional QAD overlay adds a UDP port.
 # Every image is pinned to a version and a digest; upgrade them together and re-run the tests.
 
 services:
@@ -24,6 +25,7 @@ services:
       - no-new-privileges:true
     environment:
       T3X_PUBLIC_ORIGIN: ${T3X_PUBLIC_ORIGIN:?run setup.sh first}
+      T3X_IROH_ENABLED: ${T3X_IROH_ENABLED:-0}
       # 1 when the push server is installed: only then does the certificate question say yes to ntfy.<domain>.
       T3X_NTFY_ENABLED: ${T3X_NTFY_ENABLED:-0}
     volumes:
@@ -34,6 +36,30 @@ services:
       - "8083" # wildcard hosts, routed to the connected computer by Host
     healthcheck:
       test: ["CMD", "node", "/app/healthcheck.mjs"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  iroh:
+    profiles: ["iroh"]
+    image: n0computer/iroh-relay:v1.7.0@sha256:078355bb51c14833cdf023563767df6e76d72d08f19c47e983c27608b4f229c0
+    command: ["--config-path", "/etc/iroh-relay.toml"]
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      registry:
+        condition: service_healthy
+    configs:
+      - source: iroh_relay
+        target: /etc/iroh-relay.toml
+    expose:
+      - "3340"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3340/ping"]
       interval: 10s
       timeout: 5s
       retries: 3
@@ -92,6 +118,15 @@ services:
       - ntfy_data:/var/lib/ntfy
     expose:
       - "80"
+
+configs:
+  iroh_relay:
+    content: |
+      http_bind_addr = "0.0.0.0:3340"
+      enable_metrics = false
+      relay_urls = ["${T3X_PUBLIC_ORIGIN:?run setup.sh first}"]
+      min_protocol_version = "iroh-relay-v3"
+      access.http.url = "http://registry:8084/iroh-access"
 
 volumes:
   registry_data:

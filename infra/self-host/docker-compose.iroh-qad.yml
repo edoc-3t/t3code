@@ -1,0 +1,33 @@
+# Optional QUIC address discovery. The relay uses the same certificate for its
+# TLS upstream and UDP listener. Caddy still owns the public HTTPS socket.
+services:
+  registry:
+    environment:
+      T3X_IROH_QAD_ENABLED: "1"
+  iroh:
+    ports:
+      - "7842:7842/udp"
+    volumes:
+      - ${T3X_IROH_TLS_DIR:-./iroh-tls}:/etc/iroh/tls:ro
+    healthcheck:
+      # The relay serves its cleartext captive-portal probe only on loopback.
+      test:
+        [
+          "CMD-SHELL",
+          "printf 'GET /generate_204 HTTP/1.0\r\nHost: localhost\r\n\r\n' | nc -w 3 127.0.0.1 3341 | grep -q '^HTTP/1\\.[01] 204'",
+        ]
+
+configs:
+  iroh_relay:
+    content: |
+      http_bind_addr = "127.0.0.1:3341"
+      enable_metrics = false
+      relay_urls = ["${T3X_PUBLIC_ORIGIN:?run setup.sh first}"]
+      min_protocol_version = "iroh-relay-v3"
+      access.http.url = "http://registry:8084/iroh-access"
+      enable_quic_addr_discovery = true
+      [tls]
+      https_bind_addr = "0.0.0.0:3340"
+      quic_bind_addr = "0.0.0.0:7842"
+      cert_mode = "Reloading"
+      cert_dir = "/etc/iroh/tls"

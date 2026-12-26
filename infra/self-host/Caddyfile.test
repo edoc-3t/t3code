@@ -11,6 +11,7 @@
 	tls internal
 
 	import /etc/caddy/conf/control.caddy
+	import /etc/caddy/conf/iroh.caddy
 
 	# The native client upgrades HTTP/1.1 at /v1/tunnel. Caddy forwards the
 	# Upgrade and Connection headers and keeps the original Host.

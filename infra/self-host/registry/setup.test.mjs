@@ -167,7 +167,9 @@ if (hasBash) {
       const production = setup(args, { os: "Linux", composeWorks: true });
       assert.match(production.env, /^COMPOSE_PROJECT_NAME=t3x$/m);
       assert.match(production.env, /^COMPOSE_FILE=docker-compose\.yml$/m);
-      assert.match(production.env, /^COMPOSE_PROFILES=$/m);
+      assert.match(production.env, /^COMPOSE_PROFILES=iroh$/m);
+      assert.match(production.env, /^T3X_IROH_ENABLED=1$/m);
+      assert.match(confFile(production, "iroh.caddy"), /@iroh path \/relay \/ping/);
       assert.match(production.env, /^T3X_NTFY_ENABLED=0$/m);
       assert.doesNotMatch(confFile(production, "control.caddy"), /frps/);
       assert.match(confFile(production, "vhost.caddy"), /registry:8083/);
@@ -270,6 +272,8 @@ if (hasBash) {
         const first = install();
         assert.match(first.env, /^T3X_HOST_REGISTRY_PORT=28080$/m);
         assert.match(first.env, /^T3X_HOST_ASK_PORT=17082$/m);
+        assert.match(first.env, /^T3X_HOST_IROH_PORT=17084$/m);
+        assert.match(confFile(first, "iroh.caddy"), /reverse_proxy 127\.0\.0\.1:17084/);
         assert.match(first.env, /^T3X_HOST_NTFY_PORT=28090$/m);
         const standard = setup(args, {
           files: "docker-compose.yml",
@@ -434,7 +438,7 @@ if (hasBash) {
         composeWorks: true,
       });
       assert.match(first.env, /^T3X_NTFY_ENABLED=0$/m);
-      assert.match(first.env, /^COMPOSE_PROFILES=$/m);
+      assert.match(first.env, /^COMPOSE_PROFILES=iroh$/m);
       const again = setup(args, { os: "Linux", composeWorks: true });
       assert.equal(again.env, first.env);
       assert.equal(again.stderr.includes("提示"), false, again.stderr);
@@ -444,7 +448,7 @@ if (hasBash) {
       // Given again: the new value wins, with a note.
       const ntfyBack = setup([...args, "--ntfy"], { os: "Linux", composeWorks: true });
       assert.match(ntfyBack.env, /^T3X_NTFY_ENABLED=1$/m);
-      assert.match(ntfyBack.env, /^COMPOSE_PROFILES=ntfy$/m);
+      assert.match(ntfyBack.env, /^COMPOSE_PROFILES=iroh,ntfy$/m);
       assert.match(ntfyBack.env, /^ACME_EMAIL=you@example\.com$/m);
       assert.match(ntfyBack.stderr, /推送服务器/);
       for (const removal of [["--no-email"], ["--email", ""]]) {
@@ -488,17 +492,17 @@ if (hasBash) {
           .filter((call) => / up /.test(call))
           .map((call) => call.replace(/^.* up /, "up "));
       assert.deepEqual(ups(run()), [
-        "up -d --build --wait registry",
+        "up -d --build --wait registry iroh",
         "up -d --wait --no-recreate caddy",
       ]);
       rmSync(join(dir, "docker-calls"));
       assert.deepEqual(ups(run(["--recreate-caddy"])), [
-        "up -d --build --wait registry",
+        "up -d --build --wait registry iroh",
         "up -d --wait caddy",
       ]);
       rmSync(join(dir, "docker-calls"));
       assert.deepEqual(ups(run(["--frps", "--no-ntfy"])), [
-        "up -d --build --wait registry frps",
+        "up -d --build --wait registry iroh frps",
         "up -d --wait --no-recreate caddy",
       ]);
     });
@@ -524,6 +528,7 @@ if (hasBash) {
         "Caddyfile",
         "acme-email.caddy",
         "control.caddy",
+        "iroh.caddy",
         "ntfy.caddy",
         "vhost.caddy",
       ]);
@@ -630,16 +635,59 @@ if (hasBash) {
       assert.match(calls(flagged, /up .* caddy$/).at(-1), /up -d --wait caddy$/);
     });
 
+    it("keeps old installs off, remembers explicit relay choices and leaves the browser tunnel alone", () => {
+      const old = run([], {
+        before: (data) => writeFileSync(join(data, ".env"), "T3X_DOMAIN=t3.example.com\n"),
+      });
+      assert.match(old.env, /^T3X_IROH_ENABLED=0$/m);
+      assert.doesNotMatch(confFile(old, "iroh.caddy"), /reverse_proxy/);
+      const enabled = run(["--iroh"]);
+      assert.match(enabled.env, /^T3X_IROH_ENABLED=1$/m);
+      assert.match(confFile(enabled, "iroh.caddy"), /iroh:3340/);
+      assert.equal(run().env, enabled.env);
+      const off = run(["--no-iroh"]);
+      assert.equal(off.env, old.env);
+      assert.equal(run().env, off.env);
+      assert.match(confFile(off, "vhost.caddy"), /registry:8083/);
+    });
+
+    it("QAD requires certificates, never binds UDP in local trials, and can be switched off", () => {
+      const missing = run(["--iroh-qad"]);
+      assert.equal(missing.status, 1);
+      assert.match(missing.stderr, /iroh-tls\/default.crt/);
+      assert.equal(missing.dockerCalled, false);
+      const trial = run(["--iroh-qad"], { files: TRIAL });
+      assert.equal(trial.status, 1);
+      assert.match(trial.stderr, /本地试用/);
+      const enabled = run(["--iroh-qad"], {
+        before: (data) => {
+          NodeFS.mkdirSync(join(data, "iroh-tls"));
+          for (const name of ["default.crt", "default.key"])
+            writeFileSync(join(data, "iroh-tls", name), "placeholder");
+        },
+      });
+      assert.equal(enabled.status, 0, enabled.stderr);
+      assert.match(
+        enabled.env,
+        /^COMPOSE_FILE=docker-compose\.yml:docker-compose\.iroh-qad\.yml$/m,
+      );
+      assert.match(confFile(enabled, "iroh.caddy"), /tls_server_name/);
+      assert.equal(run().env, enabled.env);
+      const standard = run(["--iroh"]);
+      assert.match(standard.env, /^COMPOSE_FILE=docker-compose\.yml$/m);
+      assert.doesNotMatch(confFile(standard, "iroh.caddy"), /tls_server_name/);
+    });
+
     it("keeps the opt-in legacy tunnel until --no-frps, independently of --ntfy", () => {
       const on = run(["--frps", "--ntfy"]);
       assert.equal(on.status, 0, on.stderr);
-      assert.match(on.env, /^COMPOSE_PROFILES=frps,ntfy$/m);
+      assert.match(on.env, /^COMPOSE_PROFILES=iroh,frps,ntfy$/m);
       assert.match(confFile(on, "control.caddy"), /frps:7000/);
       assert.match(confFile(on, "vhost.caddy"), /frps:8080/);
       const again = run();
       assert.equal(again.env, on.env);
       const off = run(["--no-frps"]);
-      assert.match(off.env, /^COMPOSE_PROFILES=ntfy$/m);
+      assert.match(off.env, /^COMPOSE_PROFILES=iroh,ntfy$/m);
       assert.doesNotMatch(confFile(off, "control.caddy"), /frps/);
       assert.match(confFile(off, "vhost.caddy"), /registry:8083/);
       assert.equal(reloads(off).length, 1);

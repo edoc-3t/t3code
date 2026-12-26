@@ -33,8 +33,8 @@ for (const line of compose.split("\n")) {
   }
 }
 
-it("reads the four services", () => {
-  assert.deepEqual([...services.keys()].toSorted(), ["caddy", "frps", "ntfy", "registry"]);
+it("reads the five services", () => {
+  assert.deepEqual([...services.keys()].toSorted(), ["caddy", "frps", "iroh", "ntfy", "registry"]);
 });
 
 it("pins every downloaded image to a version and a digest", () => {

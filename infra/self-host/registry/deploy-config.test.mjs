@@ -81,7 +81,7 @@ const published = (service) =>
  * `caddy adapt` of the configuration directory that caddy/conf.sh writes and of a sites directory (with these files in it),
  * mounted where docker-compose.yml puts them. Returns the JSON text of the result.
  */
-function adapt({ test = false, ntfy = false, frps = false, email, env = {}, sites = {} }) {
+function adapt({ test = false, ntfy = false, frps = false, iroh, email, env = {}, sites = {} }) {
   const dir = NodeFS.mkdtempSync(NodePath.join(work, "adapt-"));
   const sitesDir = NodePath.join(dir, "sites");
   NodeFS.mkdirSync(sitesDir);
@@ -97,6 +97,7 @@ function adapt({ test = false, ntfy = false, frps = false, email, env = {}, site
       ...(test ? ["--test"] : []),
       ...(ntfy ? ["--ntfy"] : []),
       ...(frps ? ["--frps"] : []),
+      ...(iroh ? [iroh] : []),
       ...(email === undefined ? [] : ["--email", email]),
     ],
     { encoding: "utf8" },
@@ -168,6 +169,32 @@ if (hasDocker) {
         assert.equal(port.host, 18443);
         assert.equal(port.target, 443);
       }
+    });
+
+    it("iroh admission stays private and only the QAD overlay publishes UDP", () => {
+      const env = "COMPOSE_PROFILES=iroh\nT3X_IROH_ENABLED=1\n";
+      for (const qad of [false, true]) {
+        const files = ["docker-compose.yml", ...(qad ? ["docker-compose.iroh-qad.yml"] : [])];
+        const { services, configs } = composeConfig(files, env);
+        assert.equal(services.registry.environment.T3X_IROH_ENABLED, "1");
+        assert.equal(services.registry.environment.T3X_IROH_QAD_ENABLED, qad ? "1" : undefined);
+        assert.equal(services.registry.ports, undefined);
+        const config = configs.iroh_relay.content;
+        assert.match(config, /relay_urls = \["https:\/\/t3\.example\.com"\]/);
+        assert.match(config, /access\.http\.url = "http:\/\/registry:8084\/iroh-access"/);
+        assert.equal(config.includes("enable_quic_addr_discovery = true"), qad);
+        assert.deepEqual(
+          (services.iroh.ports ?? []).map((p) => [p.target, p.protocol]),
+          qad ? [[7842, "udp"]] : [],
+        );
+      }
+      const host = composeConfig(["docker-compose.yml", "docker-compose.host-network.yml"], env);
+      assert.deepEqual(published(host.services.iroh), [
+        { ip: "127.0.0.1", host: 17084, target: 3340 },
+      ]);
+      // setup.sh writes the loopback target into the imported snippet. Adding an
+      // environment variable would force a restart of existing host-network Caddy.
+      assert.equal(host.services.caddy.environment.T3X_IROH_UPSTREAM, undefined);
     });
 
     it("keeps legacy forwarding and push independent and opt-in", () => {
@@ -299,6 +326,17 @@ if (hasDocker || caddyBinary) {
       assert.match(json, /"endpoint":"http:\/\/registry:8082\/ask"/);
       // On-demand certificates only for names under the domain: a policy for every name would break default_sni.
       assert.doesNotMatch(json, /\{"on_demand":true\}/);
+    });
+
+    it("iroh and QAD preserve both existing routes without publishing the access callback", () => {
+      for (const iroh of ["--iroh", "--iroh-qad"]) {
+        const json = adapt({ iroh });
+        assert.deepEqual(dials(json), ["iroh:3340", "registry:8080", "registry:8083"]);
+        assert.match(json, /"\/relay"/);
+        assert.match(json, /"\/ping"/);
+        assert.doesNotMatch(json, /iroh-access|8084/);
+        assert.equal(json.includes('"server_name":"t3.example.com"'), iroh === "--iroh-qad");
+      }
     });
 
     it("the host-network variables move every upstream, including the certificate question", () => {

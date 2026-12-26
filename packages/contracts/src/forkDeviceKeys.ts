@@ -90,6 +90,7 @@ export type DeviceVisibilityRegistryState = typeof DeviceVisibilityRegistryState
 // Registry wire format (3.3). Phones decode these directly.
 export const RegistryDevice = Schema.Struct({
   id: Schema.String,
+  irohEndpointId: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/))),
   name: Schema.String,
   kind: DeviceKind,
   jwk: DeviceJwkSchema,
@@ -118,6 +119,12 @@ export type RegistryHiddenPeer = typeof RegistryHiddenPeer.Type;
 
 export const RegistryDevicesResponse = Schema.Struct({
   registryId: Schema.String,
+  iroh: Schema.optionalKey(
+    Schema.Struct({
+      relayUrl: Schema.String,
+      quicPort: Schema.optionalKey(Schema.Literal(7842)),
+    }),
+  ),
   rev: Schema.Number,
   devices: Schema.Array(RegistryDevice),
   hiddenPeers: Schema.optionalKey(Schema.Array(RegistryHiddenPeer)),
@@ -145,6 +152,14 @@ export type RegistryJoinResponse = typeof RegistryJoinResponse.Type;
 // What the desktop UI sees.
 export const DeviceListEntry = Schema.Struct({
   id: Schema.String,
+  /** Local desktop only. Never persist or advertise this port as a learned address. */
+  irohPort: Schema.optionalKey(Schema.Number),
+  irohPath: Schema.optionalKey(
+    Schema.Struct({
+      kind: Schema.Literals(["direct", "relay"]),
+      rttMs: Schema.Number,
+    }),
+  ),
   name: Schema.String,
   kind: DeviceKind,
   subdomain: Schema.optionalKey(Schema.String),
