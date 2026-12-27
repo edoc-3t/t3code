@@ -63,7 +63,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer chan
               ...process.env,
               T3CODE_VERSION: "",
               T3CODE_CHANNEL: channel,
-              T3CODE_HOME: NodePath.join(root, "home"),
+              EDOC3T_HOME: NodePath.join(root, "home"),
               T3CODE_INSTALL_BIN_DIR: NodePath.join(root, "bin"),
               // A wrong version must fail here instead of downloading a real release.
               T3CODE_RELEASE_BASE_URL: origin,
@@ -112,7 +112,7 @@ async function installOver(input: {
       ...process.env,
       T3CODE_CHANNEL: "",
       T3CODE_VERSION: "1.2.3",
-      T3CODE_HOME: input.home,
+      EDOC3T_HOME: input.home,
       T3CODE_INSTALL_BIN_DIR: input.binDir,
       T3CODE_RELEASE_BASE_URL: "http://127.0.0.1:9",
       ...input.env,
@@ -120,6 +120,31 @@ async function installOver(input: {
   });
   return { code: result.status, output: `${result.stdout}${result.stderr}`, target };
 }
+
+it("defaults to ~/.edoc3t even when the upstream T3CODE_HOME is set", async () => {
+  const windows = HostProcess.Platform.defaultValue() === "win32";
+  const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "edoc-install-home-"));
+  try {
+    const binDir = NodePath.join(root, "bin");
+    const result = await installOver({
+      script: windows ? "install.ps1" : "install.sh",
+      home: NodePath.join(root, ".edoc3t"),
+      binDir,
+      env: {
+        HOME: root,
+        USERPROFILE: root,
+        EDOC3T_HOME: undefined,
+        T3CODE_HOME: NodePath.join(root, ".t3"),
+      },
+    });
+    expect(result.code, result.output).toBe(0);
+    const shim = NodePath.join(binDir, windows ? "t3.cmd" : "t3");
+    expect(await NodeFSP.readFile(shim, "utf8")).toContain(result.target);
+    expect(await NodeFSP.readdir(root)).not.toContain(".t3");
+  } finally {
+    await NodeFSP.rm(root, { recursive: true, force: true });
+  }
+});
 
 describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("install.sh t3 command", () => {
   it("replaces only this home's own launchers and prints a PATH command", async () => {
@@ -304,7 +329,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "win32")("install.ps1 t3
     const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-install-ps1-"));
     try {
       // Windows PowerShell 5.1 reads files as ANSI by default and expands wildcards in paths.
-      const home = NodePath.join(root, "José", ".t3");
+      const home = NodePath.join(root, "José", ".edoc3t");
       const binDir = NodePath.join(root, "bin[t3]");
       const shim = NodePath.join(binDir, "t3.cmd");
       await NodeFSP.mkdir(binDir, { recursive: true });
@@ -471,7 +496,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("installer arch
                     ...process.env,
                     PATH: tools,
                     T3CODE_VERSION: version,
-                    T3CODE_HOME: home,
+                    EDOC3T_HOME: home,
                     T3CODE_INSTALL_BIN_DIR: NodePath.join(root, "bin"),
                     T3CODE_RELEASE_BASE_URL: `http://127.0.0.1:${address.port}`,
                   },
