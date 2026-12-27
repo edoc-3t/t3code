@@ -383,9 +383,9 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
         });
         const command = yield* commandIn({ home, platform: "win32", wslOnly: "Ubuntu" }, spawner);
         const installed = `${linuxHome}/.local/bin/t3`;
-        const runT3 = () =>
+        const runT3 = (edocHome?: string) =>
           NodeChildProcess.spawnSync(installed, ["--version"], {
-            env: distroEnv,
+            env: { ...distroEnv, T3CODE_HOME: `${linuxHome}/.t3`, EDOC3T_HOME: edocHome },
             encoding: "utf8",
           });
 
@@ -408,7 +408,7 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
         yield* fs.remove(aliasDir, { recursive: true });
 
         // Each app version stages a new runtime and prunes old ones; the backend moves `current`.
-        const runtimes = path.join(linuxHome, ".t3", "wsl-runtime");
+        const runtimes = path.join(linuxHome, ".edoc3t", "wsl-runtime");
         for (const id of ["sha256-old", "sha256-new"]) {
           yield* fs.makeDirectory(path.join(runtimes, id), { recursive: true });
           yield* fs.writeFileString(
@@ -424,6 +424,11 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
         expect(runT3().stdout).toBe(
           `${path.join(yield* fs.realPath(runtimes), "sha256-new", "t3")} --version via ${installed}\n`,
         );
+        expect(runT3("relative").status).toBe(0);
+        const customHome = path.join(linuxHome, "custom home");
+        yield* fs.rename(path.join(linuxHome, ".edoc3t"), customHome);
+        expect(runT3().status).toBe(127);
+        expect(runT3(customHome).status).toBe(0);
 
         const theirs = path.join(linuxHome, "bin", "t3");
         yield* fs.makeDirectory(path.dirname(theirs), { recursive: true });
