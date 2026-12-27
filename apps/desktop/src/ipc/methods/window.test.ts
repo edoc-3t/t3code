@@ -308,19 +308,26 @@ describe("installRelayTelemetryEnabled", () => {
       return { beforeDiscovery, afterDiscovery: ask() };
     }).pipe(Effect.scoped);
 
-  it.effect("reads the desktop host opt-out before returning the renderer policy", () =>
+  it.effect("defaults relay tracing off and honors the login shell's opt-out", () =>
     Effect.gen(function* () {
+      assert.deepEqual(yield* relayTelemetryEnabled({}), {
+        beforeDiscovery: false,
+        afterDiscovery: false,
+      });
       assert.deepEqual(yield* relayTelemetryEnabled({ T3CODE_TELEMETRY_ENABLED: "false" }), {
         beforeDiscovery: false,
         afterDiscovery: false,
       });
-      // Undecided until the login shell is read, so the renderer asks again instead of opting out.
-      assert.deepEqual(yield* relayTelemetryEnabled({}), {
+      // An explicit opt-in still waits for the login shell, which can override it.
+      const optIn = { T3CODE_TELEMETRY_TIER: "minimal" };
+      assert.deepEqual(yield* relayTelemetryEnabled(optIn), {
         beforeDiscovery: null,
         afterDiscovery: true,
       });
       assert.deepEqual(
-        yield* relayTelemetryEnabled({}, undefined, { T3CODE_TELEMETRY_ENABLED: "false" }),
+        yield* relayTelemetryEnabled({ ...optIn }, undefined, {
+          T3CODE_TELEMETRY_ENABLED: "false",
+        }),
         { beforeDiscovery: null, afterDiscovery: false },
       );
     }),
@@ -336,11 +343,12 @@ describe("installRelayTelemetryEnabled", () => {
       const after = function* (...args: Parameters<typeof relayTelemetryEnabled>) {
         return (yield* relayTelemetryEnabled(...args)).afterDiscovery;
       };
-      assert.isFalse(yield* after({}, policy({ telemetry: false })));
-      assert.isTrue(yield* after({}, policy({ webhookTasks: false })));
+      const optIn = { T3CODE_TELEMETRY_TIER: "minimal" };
+      assert.isFalse(yield* after(optIn, policy({ telemetry: false })));
+      assert.isTrue(yield* after(optIn, policy({ webhookTasks: false })));
       // A policy that cannot be read fails closed.
       assert.isFalse(
-        yield* after({}, new ManagedPolicyFileError({ path: "/test", reason: "bad JSON" })),
+        yield* after(optIn, new ManagedPolicyFileError({ path: "/test", reason: "bad JSON" })),
       );
     }),
   );
