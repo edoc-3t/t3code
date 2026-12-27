@@ -2,7 +2,8 @@ name: EDoc 3T release
 
 on:
   push:
-    tags: ["v*.*.*"]
+    # Push both lightweight tags together. Only the upstream-fork tag starts a build.
+    tags: ["v*.*.*-*.*"]
 
 permissions:
   contents: read
@@ -24,12 +25,18 @@ jobs:
       code: ${{ steps.parse.outputs.code }}
     steps:
       - id: parse
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          [[ "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})$ ]]
-          code=$((BASH_REMATCH[1]*1000000 + BASH_REMATCH[2]*1000 + BASH_REMATCH[3]))
+          # v0.1.18-1.25 is the public name. Older clients need v0.1.25 for stable upgrades.
+          part='(0|[1-9][0-9]{0,2})'
+          [[ "$GITHUB_REF_NAME" =~ ^v$part\.$part\.$part-$part\.$part$ ]]
+          version="0.${BASH_REMATCH[4]}.${BASH_REMATCH[5]}"
+          code=$((BASH_REMATCH[4]*1000 + BASH_REMATCH[5]))
           (( code > 0 ))
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/v$version" --jq .object.sha)" = "$GITHUB_SHA"
           echo "code=$code" >> "$GITHUB_OUTPUT"
-          echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
   bundle:
     needs: version
@@ -206,7 +213,10 @@ jobs:
             grep -F "sha512: $(openssl dgst -sha512 -binary "$exe" | openssl base64 -A)" latest.yml
           done
           sha256sum "${files[@]}" > SHA256SUMS
-          cat > "$RUNNER_TEMP/notes.md" <<'EOF'
+          name=${GITHUB_REF_NAME#v}
+          printf 'Based on T3 Code %s and subsequent main changes. EDoc %s uses version %s for installers and automatic updates.\n\n' \
+            "${name%-*}" "${name#*-}" "$VERSION" > "$RUNNER_TEMP/notes.md"
+          cat >> "$RUNNER_TEMP/notes.md" <<'EOF'
           Native clients can connect directly over QUIC, use your iroh relay, or fall back to the existing HTTPS tunnel.
 
           - Review generated files and links per reply or across a thread. The composer shows context usage and measured output speed when available.
@@ -218,5 +228,5 @@ jobs:
           - Standalone CLI archives include the runtime, web client and iroh. For x64 WSL, extract the Linux tarball and run `./t3-linux-x64/t3 serve --host 127.0.0.1 --port 3774 --no-browser`. Open http://127.0.0.1:3774 in a browser.
           - Self-hosting archive for the Linux server includes the registry, relay and deployment instructions. Existing deployments can opt in with `--iroh`.
           EOF
-          gh release create "$GITHUB_REF_NAME" --verify-tag --title "EDoc 3T $VERSION" \
+          gh release create "v$VERSION" --verify-tag --title "EDoc 3T $name" \
             --notes-file "$RUNNER_TEMP/notes.md" "${files[@]}" SHA256SUMS
