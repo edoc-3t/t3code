@@ -1,6 +1,11 @@
 # edoc-3t / T3 Code
 
-[自建部署与设备加入](infra/self-host/README.md) · [Device architecture](docs/internals/self-hosted-devices.md) · [Source builds](CONTRIBUTING.md)
+[EDoc 3T releases](https://github.com/edoc-3t/t3code/releases/latest) · [自建部署与设备加入](infra/self-host/README.md) · [Device architecture](docs/internals/self-hosted-devices.md) · [Source builds](CONTRIBUTING.md)
+
+Release names combine the upstream version and the EDoc series. For example,
+`0.1.18-1.25` identifies the T3 Code 0.1.18 baseline and EDoc 1.25. Installers,
+the CLI and update feeds use `0.1.25` to preserve the upgrade path from earlier builds.
+Both tags point to the same source commit.
 
 This fork runs the device directory, reverse tunnel and iroh relay on a server you control.
 New installations include Caddy, a Node.js registry and iroh-relay. Native clients try
