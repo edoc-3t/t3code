@@ -7,6 +7,10 @@ Release names combine the upstream version and the EDoc series. For example,
 the CLI and update feeds use `0.1.25` to preserve the upgrade path from earlier builds.
 Both tags point to the same source commit.
 
+Only `edoc-release.yml` and `edoc-desktop.yml` run in this repository. After merging
+upstream, move any new upstream workflows to `.github/upstream-workflows/` before
+pushing so that scheduled jobs and deployments stay inactive.
+
 This fork runs the device directory, reverse tunnel and iroh relay on a server you control.
 New installations include Caddy, a Node.js registry and iroh-relay. Native clients try
 direct QUIC and can use the private relay. The existing HTTPS tunnel remains available
