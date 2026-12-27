@@ -29,7 +29,7 @@ describe("composerPromptLink", () => {
     });
 
     expect(link).not.toBeNull();
-    expect(link).toMatch(/^t3code:\/\/new\?/u);
+    expect(link).toMatch(/^edoc3t:\/\/new\?/u);
     const parsed = parseNewThreadLink(new URL(link!).search);
     expect(parsed).toMatchObject({
       ok: true,
