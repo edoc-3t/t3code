@@ -46,6 +46,12 @@ API keys are stored outside `settings.json`, and ambient `GEMINI_API_KEY` / Goog
 - **Global MCP servers**: Servers in `~/.gemini/config/mcp_config.json` are available in Antigravity threads. A new session gives its profile MCP servers up to 10 seconds to finish starting before the first turn. While that file lists servers, Antigravity does not write titles or commit messages, so T3 Code uses another provider for them when one is ready.
 - **Attachments**: Images go directly to the model; PDFs and text files load as documents; videos and other files pass a saved file path (supported videos go natively to Gemini models). Audio goes directly when your Antigravity version accepts audio input and the file is AAC, FLAC, MP3, M4A or MP4 audio, OGG, WAV, or WebM. Each audio file can be up to 20 MiB, and images, audio, and documents in one message share a 50 MiB limit. Audio that does not meet these limits passes a saved file path.
 
+## Continue a Desktop or CLI conversation
+
+In **Settings → Providers**, choose the machine where the conversation started and open the default **Antigravity** account. Under **Native sessions**, select the original project and choose **List sessions**. On mobile the list loads when you open it.
+
+Choose **Import** to copy one conversation into this account, then open the thread. The original stays on its machine. The two copies continue independently. The list shows up to 20 recent conversations from the last 60 days that belong only to the selected project. If loading the history fails, you can retry **Import**.
+
 ## Multiple accounts and removal
 
 Add a separate Antigravity instance in **Settings → Providers** for each Google account (runtimes are shared on disk).

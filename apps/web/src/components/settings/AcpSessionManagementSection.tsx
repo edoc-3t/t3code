@@ -1,5 +1,7 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
+  acpSessionText,
   canImportAcpSession,
   canSignOutOfAcpAgent,
   createAcpSessionList,
@@ -24,6 +26,7 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
+import { Link } from "@tanstack/react-router";
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { type M, msg, T, useGT, useMessages } from "gt-react";
 
@@ -31,9 +34,11 @@ import { ensureLocalApi } from "../../localApi";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { textDirection } from "../../textDirection";
+import { buildThreadRouteParams } from "../../threadRoutes";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { toastManager } from "../ui/toast";
 import { SettingsRow } from "./settingsLayout";
 
@@ -420,7 +425,7 @@ function InstanceSessionManagement(
           </div>
         }
       >
-        {canList && (sessions.length > 0 || nextCursor !== null) ? (
+        {canList && canRead && (sessions.length > 0 || nextCursor !== null) ? (
           <>
             {sessions.length > 0 ? (
               <div className="divide-y divide-border/60 border-y border-border/60">
@@ -433,29 +438,43 @@ function InstanceSessionManagement(
                       <p dir="auto" className="truncate text-xs text-foreground">
                         {session.title ?? session.sessionId}
                       </p>
-                      <code className="block truncate text-3xs text-muted-foreground">
-                        {session.sessionId}
-                      </code>
+                      <SharedTooltipTrigger
+                        render={<span className="block truncate text-3xs text-muted-foreground" />}
+                        label={session.sessionId}
+                      >
+                        {acpSessionText(session, m).line}
+                      </SharedTooltipTrigger>
                     </div>
                     <div className="flex shrink-0 items-center gap-1">
-                      <Button
-                        type="button"
-                        size="xs"
-                        variant="ghost-muted"
-                        disabled={
-                          !canOperate ||
-                          !canImport ||
-                          !needsAcpSessionImport(session) ||
-                          importingId !== null
-                        }
-                        onClick={() => void importNativeSession(session)}
-                      >
-                        {!needsAcpSessionImport(session)
-                          ? gt`Imported`
-                          : importingId === session.sessionId
+                      {session.importedThreadId !== null && !needsAcpSessionImport(session) ? (
+                        <Button
+                          size="xs"
+                          variant="ghost-muted"
+                          title={gt`Imported`}
+                          render={
+                            <Link
+                              to="/$environmentId/$threadId"
+                              params={buildThreadRouteParams(
+                                scopeThreadRef(props.environmentId, session.importedThreadId),
+                              )}
+                            />
+                          }
+                        >
+                          {gt`Open thread`}
+                        </Button>
+                      ) : (
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="ghost-muted"
+                          disabled={!canOperate || !canImport || importingId !== null}
+                          onClick={() => void importNativeSession(session)}
+                        >
+                          {importingId === session.sessionId
                             ? gt`Importing`
                             : gt({ context: "verb" })`Import`}
-                      </Button>
+                        </Button>
+                      )}
                       {canDelete ? (
                         <Button
                           type="button"
