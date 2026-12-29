@@ -308,7 +308,7 @@ export interface AcpAdapterRuntimeInput {
   readonly httpMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
   readonly processEnvironment?: NodeJS.ProcessEnv;
   readonly resumeSessionId?: string;
-  readonly resumeMethod?: "load";
+  readonly resumeMethod?: NonNullable<AcpSessionRuntime.AcpSessionRuntimeOptions["resumeMethod"]>;
   readonly interruptPromptOnCancel?: boolean;
   readonly sessionMeta?: NonNullable<AcpSessionRuntime.AcpSessionRuntimeOptions["sessionMeta"]>;
   readonly clientCapabilities: EffectAcpSchema.InitializeRequest["clientCapabilities"];
