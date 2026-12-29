@@ -112,16 +112,20 @@ async function stageSession(candidate: Candidate, profileDirectory: string) {
   // A retry can already have a newer, independently edited copy.
   const existing = await antigravityManagedPath(target, [name], "file");
   if (existing && matches(existing.path)) return;
-  await using temp = await NodeFSP.mkdtempDisposable(NodePath.join(target, ".import-"));
-  const copy = NodePath.join(temp.path, name);
-  const db = new NodeSqlite.DatabaseSync(source.path, { readOnly: true });
+  const temp = await NodeFSP.mkdtemp(NodePath.join(target, ".import-"));
   try {
-    await NodeSqlite.backup(db, copy);
+    const copy = NodePath.join(temp, name);
+    const db = new NodeSqlite.DatabaseSync(source.path, { readOnly: true });
+    try {
+      await NodeSqlite.backup(db, copy);
+    } finally {
+      db.close();
+    }
+    if (!matches(copy)) throw new Error("Antigravity session belongs to a different project.");
+    await NodeFSP.link(copy, NodePath.join(target, name));
   } finally {
-    db.close();
+    await NodeFSP.rm(temp, { recursive: true, force: true });
   }
-  if (!matches(copy)) throw new Error("Antigravity session belongs to a different project.");
-  await NodeFSP.link(copy, NodePath.join(target, name));
 }
 
 export function makeAntigravitySessionImport(input: {
