@@ -948,6 +948,15 @@ it.effect("only marks empty native history as imported when the agent can replay
     ).toBeUndefined();
 
     canReplay = true;
+    const nonempty = importer.importNativeHistory({
+      threadId,
+      workspaceRoot: "/workspace/project",
+      requireMessages: true,
+    });
+    expect((yield* Effect.flip(nonempty))._tag).toBe("NativeHistoryUnsupportedError");
+    expect(
+      (yield* projections.getThreadRecords(threadId, [])).thread.historyOrigin,
+    ).toBeUndefined();
     expect(yield* importHistory).toBe(0);
     expect((yield* projections.getThreadRecords(threadId, [])).thread.historyOrigin).toBe(
       "v1_import",

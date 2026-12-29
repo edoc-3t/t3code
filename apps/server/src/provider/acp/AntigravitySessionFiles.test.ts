@@ -12,6 +12,7 @@ import {
   removeAntigravitySessionFiles,
   retireAntigravityRuntimeTempDirs,
 } from "./AntigravitySessionFiles.ts";
+import { makeAntigravitySessionImport } from "./AntigravitySessionImport.ts";
 
 const SESSION_ID = "047c62f6-607b-44db-bfbe-f83b67e9e8b1";
 
@@ -182,6 +183,73 @@ it.layer(NodeServices.layer)("antigravitySessionBelongsToOtherWorkspace", (it) =
       expect(yield* belongsElsewhere(checkout)).toBe(false);
       expect(yield* belongsElsewhere(worktree)).toBe(true);
     }),
+  );
+});
+
+it.layer(NodeServices.layer)("Antigravity session import", (it) => {
+  it.effect(
+    "lists only this project and copies a selected session without replacing local work",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const userHome = yield* fs.makeTempDirectoryScoped();
+        const profileDirectory = yield* fs.makeTempDirectoryScoped();
+        const cwd = yield* fs.makeTempDirectoryScoped();
+        const other = yield* fs.makeTempDirectoryScoped();
+        const source = makeAntigravitySessionImport({ userHome, profileDirectory });
+        const metadata = (sessionId: string, workspace: string) =>
+          encodeTrajectoryMetadata({
+            sessionId,
+            workspaceUris: [NodeURL.pathToFileURL(workspace).href],
+          });
+        const add = Effect.fnUntraced(function* (folder: string, id: string, workspace: string) {
+          const root = path.join(userHome, ".gemini", folder);
+          yield* fs.makeDirectory(path.join(root, "conversations"), { recursive: true });
+          const file = path.join(root, "conversations", `${id}.db`);
+          writeNativeSessionDb(file, metadata(id, workspace));
+          using index = new NodeSqlite.DatabaseSync(path.join(root, "conversation_summaries.db"));
+          index.exec(`CREATE TABLE IF NOT EXISTS conversation_summaries (
+            conversation_id TEXT, title TEXT, workspace_uris TEXT, parent_conversation_id TEXT,
+            nesting_depth INTEGER, step_count INTEGER, last_modified_time TEXT)`);
+          index
+            .prepare(`INSERT INTO conversation_summaries
+              VALUES (?, ?, json_array(?), '', 0, 1, datetime('now'))`)
+            .run(id, folder, NodeURL.pathToFileURL(workspace).href);
+          return file;
+        });
+        const cliId = "e12542f4-fbed-4a93-acaa-6c982e7dcfc1";
+        const desktop = yield* add("antigravity", SESSION_ID, cwd);
+        const cli = yield* add("antigravity-cli", cliId, cwd);
+        yield* add("antigravity", "0d96331e-d345-4626-b590-b8522a76ccba", other);
+        yield* fs.remove(yield* add("antigravity", "014c62f6-607b-44db-bfbe-f83b67e9e8b1", cwd));
+        const original = yield* fs.readFile(desktop);
+        const target = path.join(profileDirectory, "antigravity-acp", "conversations");
+        const copy = path.join(target, `${SESSION_ID}.db`);
+        const listed = yield* source.listSessions({ cwd });
+        expect(listed.sessions.map((s) => s.sessionId).toSorted()).toEqual([SESSION_ID, cliId]);
+        expect(yield* fs.exists(copy)).toBe(false);
+        yield* source.prepareImport({ cwd, sessionId: SESSION_ID });
+        expect(yield* fs.readDirectory(target)).toEqual([`${SESSION_ID}.db`]);
+        {
+          using database = new NodeSqlite.DatabaseSync(copy);
+          expect(database.prepare("SELECT data FROM trajectory_metadata_blob").get()?.data).toEqual(
+            metadata(SESSION_ID, cwd),
+          );
+          database.exec("CREATE TABLE local_changes (id INTEGER)");
+        }
+        const edited = yield* fs.readFile(copy);
+        yield* source.prepareImport({ cwd, sessionId: SESSION_ID });
+        expect(yield* fs.readFile(copy)).toEqual(edited);
+        expect(yield* fs.readFile(desktop)).toEqual(original);
+
+        // The summary still points at cwd, but the session no longer belongs to it.
+        yield* fs.remove(cli);
+        writeNativeSessionDb(cli, metadata(cliId, other));
+        const error = yield* Effect.flip(source.prepareImport({ cwd, sessionId: cliId }));
+        expect(error.reason).toBe("session_import_failed");
+        expect(yield* fs.exists(path.join(target, `${cliId}.db`))).toBe(false);
+      }),
   );
 });
 

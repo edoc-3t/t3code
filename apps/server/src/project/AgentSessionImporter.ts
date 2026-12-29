@@ -553,6 +553,7 @@ const make = Effect.gen(function* () {
   const importNativeHistory = Effect.fn("importNativeHistoryV2")(function* (input: {
     readonly threadId: ThreadId;
     readonly workspaceRoot: string;
+    readonly requireMessages?: boolean;
   }) {
     const pendingThread = Effect.map(
       orchestrator.getThreadRecords(input.threadId, ["providerThreads", "runs"]),
@@ -617,6 +618,7 @@ const make = Effect.gen(function* () {
         },
         initialNativeThreadId: nativeThreadId,
         requireExistingSession: true,
+        loadHistory: true,
         ...(providerThread.nativeMetadata?.itemIdentityVersion === undefined
           ? {}
           : {
@@ -648,6 +650,9 @@ const make = Effect.gen(function* () {
           ]
         : [],
     );
+    if (input.requireMessages && messages.length === 0) {
+      return yield* new NativeHistoryUnsupportedError({ threadId: input.threadId });
+    }
     // Loading the session can take a while, and the thread is usable meanwhile.
     return yield* commit(messages);
   });

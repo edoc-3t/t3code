@@ -667,6 +667,8 @@ export interface ProviderAdapterOpenSessionInput {
    * caller with nothing to carry into a replacement: a history read, or an import T3 holds no copy of.
    */
   readonly requireExistingSession?: boolean;
+  /** A history import needs replay even when ordinary reconnects skip it. */
+  readonly loadHistory?: boolean;
   readonly initialProviderItemIdentityVersion?: 2;
 }
 

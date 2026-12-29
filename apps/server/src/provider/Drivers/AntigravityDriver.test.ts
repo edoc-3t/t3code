@@ -566,6 +566,60 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
   );
 
   it.effect.skipIf(windowsHost)(
+    "replays Antigravity history on import and skips replay on a normal resume",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({
+          environment: [{ name: "T3_ACP_EMIT_LOAD_REPLAY", value: "1" }],
+        });
+        const thread = {
+          threadId: ThreadId.make("thread-antigravity-import"),
+          modelSelection: { instanceId: h.instance.instanceId, model: "gemini-test-low" },
+          runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+            runtimeMode: "approval-required",
+            interactionMode: "default",
+            cwd: yield* h.fs.makeTempDirectoryScoped(),
+          }),
+        };
+        const input = {
+          ...thread,
+          initialNativeThreadId: "mock-session-1",
+          requireExistingSession: true,
+        };
+        const adapter = h.instance.orchestrationAdapter;
+        const snapshot = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const session = yield* adapter.openSession({
+              ...input,
+              providerSessionId: ProviderSessionId.make("antigravity-import"),
+              loadHistory: true,
+            });
+            const providerThread = yield* session.ensureThread(thread);
+            return yield* session.readThreadSnapshot({ providerThread });
+          }),
+        );
+        expect(snapshot.messages.map(({ role, text }) => [role, text])).toEqual(
+          expect.arrayContaining([
+            ["user", "replay"],
+            ["assistant", "replayed assistant text"],
+          ]),
+        );
+        yield* Effect.scoped(
+          adapter.openSession({
+            ...input,
+            providerSessionId: ProviderSessionId.make("antigravity-resume"),
+          }),
+        );
+        // ACP v2 encodes session/load as session/resume with replayFrom: start.
+        expect(
+          (yield* h.readRequests)
+            .filter((request) => request.method === "session/resume")
+            .map((request) => request.params?.replayFrom),
+        ).toEqual([{ type: "start" }, undefined]);
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
     "references linked global skills without widening permissions in any runtime mode",
     () =>
       Effect.gen(function* () {

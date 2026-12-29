@@ -86,6 +86,14 @@ export interface ProviderInstance {
   readonly auth?: ProviderAuthController;
   /** When the login's allowance is narrower than the session credential binding. */
   readonly usageLimitKey?: string;
+  /** A provider that imports from a separate local store into its own runtime profile. */
+  readonly nativeSessionImport?: {
+    readonly listSessions: NonNullable<ProviderInstance["acpSessionManagement"]>["listSessions"];
+    readonly prepareImport: (input: {
+      readonly cwd: string;
+      readonly sessionId: string;
+    }) => Effect.Effect<void, AcpRegistryOperationError>;
+  };
   readonly acpSessionManagement?: {
     readonly listSessions: (input: {
       readonly cwd: string;

@@ -67,7 +67,13 @@ async function readDatabaseWorkspacePaths(
     )
   )?.path;
   if (databasePath === undefined) return undefined;
+  return antigravityDatabaseWorkspacePaths(databasePath, sessionId);
+}
 
+export function antigravityDatabaseWorkspacePaths(
+  databasePath: string,
+  sessionId: string,
+): ReadonlyArray<string> | undefined {
   let database: NodeSqlite.DatabaseSync | undefined;
   try {
     database = new NodeSqlite.DatabaseSync(databasePath, { readOnly: true });

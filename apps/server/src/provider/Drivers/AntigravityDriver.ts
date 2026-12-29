@@ -1,6 +1,9 @@
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import {
+  defaultInstanceIdForDriver,
+  ProviderDriverKind,
+} from "@t3tools/contracts/providerInstance";
 import { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { type ProviderInstallState, ProviderSetupError } from "@t3tools/contracts/providerSetup";
 import type { ServerProvider } from "@t3tools/contracts/server";
@@ -82,6 +85,7 @@ import {
   removeAntigravitySessionFiles,
   retireAntigravityRuntimeTempDirs,
 } from "../acp/AntigravitySessionFiles.ts";
+import { makeAntigravitySessionImport } from "../acp/AntigravitySessionImport.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import type { AntigravityAdapterRuntimeInput } from "../../orchestration-v2/Adapters/AntigravityAdapter.ts";
@@ -451,6 +455,10 @@ export const AntigravityDriver: ProviderDriver<
       ),
     );
     const profileDirectory = directories.profile;
+    const nativeSessionImport =
+      enabled && instanceId === defaultInstanceIdForDriver(DRIVER)
+        ? makeAntigravitySessionImport({ userHome, profileDirectory })
+        : undefined;
     // Only a session reports whether agy offers Auto, so keep the last answer across restarts.
     const runtimeModesPath = path.join(profileDirectory, "t3-runtime-modes.json");
     const rememberedRuntimeModes = yield* fileSystem.readFileString(runtimeModesPath).pipe(
@@ -596,6 +604,18 @@ export const AntigravityDriver: ProviderDriver<
           return withVersionAdvisory({
             snapshot: {
               ...snapshot,
+              ...(nativeSessionImport &&
+              snapshot.installed &&
+              snapshot.auth.status !== "unauthenticated"
+                ? {
+                    nativeSessions: {
+                      canList: true,
+                      canLoad: true,
+                      canResume: true,
+                      canDelete: false,
+                    },
+                  }
+                : {}),
               setup: {
                 ...snapshot.setup,
                 canAuthenticate: snapshot.setup?.canAuthenticate ?? true,
@@ -1345,6 +1365,7 @@ export const AntigravityDriver: ProviderDriver<
       accentColor,
       enabled,
       snapshot: provider.snapshot,
+      ...(nativeSessionImport ? { nativeSessionImport } : {}),
       snapshotForCwd: (cwd) =>
         !enabled
           ? provider.snapshot.getSnapshot

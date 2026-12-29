@@ -156,7 +156,7 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const sessionManager = Effect.fn("AcpRegistrySessions.sessionManager")(function* (
+  const getInstance = Effect.fn("AcpRegistrySessions.getInstance")(function* (
     instanceId: ProviderInstanceId,
   ) {
     const instance = yield* providerInstances.getInstance(instanceId);
@@ -166,6 +166,13 @@ const make = Effect.gen(function* () {
         message: `Provider instance ${instanceId} was not found.`,
       });
     }
+    return instance;
+  });
+
+  const sessionManager = Effect.fn("AcpRegistrySessions.sessionManager")(function* (
+    instanceId: ProviderInstanceId,
+  ) {
+    const instance = yield* getInstance(instanceId);
     if (instance.acpSessionManagement === undefined) {
       return yield* new AcpRegistryOperationError({
         reason: "session_list_unsupported",
@@ -179,11 +186,12 @@ const make = Effect.gen(function* () {
     input: AcpRegistryImportSessionInput,
   ) {
     const { workspaceRoot } = yield* project(input.projectId);
-    const { instance } = yield* sessionManager(input.instanceId);
+    const instance = yield* getInstance(input.instanceId);
     const providerSnapshot = yield* instance.snapshot.getSnapshot;
     if (
-      providerSnapshot.nativeSessions?.canLoad !== true &&
-      providerSnapshot.nativeSessions?.canResume !== true
+      (!instance.nativeSessionImport && !instance.acpSessionManagement) ||
+      (providerSnapshot.nativeSessions?.canLoad !== true &&
+        providerSnapshot.nativeSessions?.canResume !== true)
     ) {
       return yield* new AcpRegistryOperationError({
         reason: "session_resume_unsupported",
@@ -208,21 +216,27 @@ const make = Effect.gen(function* () {
       ),
     );
     const copyHistory = (threadId: ThreadId) =>
-      agentSessionImporter.importNativeHistory({ threadId, workspaceRoot }).pipe(
-        Effect.mapError(
-          (cause) =>
-            new AcpRegistryOperationError({
-              reason: "session_import_failed",
-              message:
-                cause._tag === "NativeHistoryUnsupportedError"
-                  ? "This agent can resume the session but cannot load its history."
-                  : "Could not import the ACP session history.",
-              threadId,
-              cause,
-            }),
-        ),
-        Effect.as({ threadId, imported: true } as const),
-      );
+      agentSessionImporter
+        .importNativeHistory({
+          threadId,
+          workspaceRoot,
+          requireMessages: instance.nativeSessionImport !== undefined,
+        })
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new AcpRegistryOperationError({
+                reason: "session_import_failed",
+                message:
+                  cause._tag === "NativeHistoryUnsupportedError"
+                    ? "This agent can resume the session but cannot load its history."
+                    : "Could not import the ACP session history.",
+                threadId,
+                cause,
+              }),
+          ),
+          Effect.as({ threadId, imported: true } as const),
+        );
     if (existing !== null) {
       // A derived ID alone does not verify the native session binding for a cross-project repair.
       if (owner === null && existing.projectId !== input.projectId)
@@ -235,6 +249,12 @@ const make = Effect.gen(function* () {
       return yield* copyHistory(threadId);
     }
 
+    if (instance.nativeSessionImport) {
+      yield* instance.nativeSessionImport.prepareImport({
+        cwd: workspaceRoot,
+        sessionId: input.sessionId,
+      });
+    }
     const provider = (yield* providerRegistry.getProviders).find(
       (candidate) => candidate.instanceId === input.instanceId,
     );
@@ -296,10 +316,10 @@ const make = Effect.gen(function* () {
     input: AcpRegistryListSessionsInput,
   ) {
     const targetProject = yield* project(input.projectId);
-    const { instance, manager } = yield* sessionManager(input.instanceId);
-    // Only a probed agent advertises listing, so a read never installs or first-starts one.
+    const instance = yield* getInstance(input.instanceId);
+    const manager = instance.nativeSessionImport ?? instance.acpSessionManagement;
     const snapshot = yield* instance.snapshot.getSnapshot;
-    if (snapshot.nativeSessions?.canList !== true) {
+    if (manager === undefined || snapshot.nativeSessions?.canList !== true) {
       return yield* new AcpRegistryOperationError({
         reason: "session_list_unsupported",
         message: "The ACP agent does not advertise session listing.",
